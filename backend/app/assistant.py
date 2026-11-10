@@ -35,7 +35,7 @@ def run(project_id, project, profile, request, selected, history):
     user_prompt = json.dumps({'request': request, 'profile': profile, 'selected_component': selected,
                              'retrieved_context': evidence, 'analysis_limits': project['limitations']})
     messages.append(HumanMessage(content=user_prompt))
-    model = ChatGoogleGenerativeAI(model=os.getenv('GEMINI_MODEL','gemini-2.5-flash'), temperature=0.2,
+    model = ChatGoogleGenerativeAI(model=os.getenv('GEMINI_MODEL','gemini-3.5-flash-lite'),
                                    max_tokens=2500, timeout=60, max_retries=1)
     bound = model.bind_tools(tools)
     lookup = {t.name:t for t in tools}
@@ -48,7 +48,7 @@ def run(project_id, project, profile, request, selected, history):
             answer = content if isinstance(content,str) else '\n'.join(p.get('text','') for p in content if isinstance(p,dict))
             if not answer.strip(): raise ValueError('Gemini returned an empty report. Please retry.')
             return {'answer': answer, 'evidence': evidence, 'tools': trace, 'system_prompt': system, 'user_prompt': user_prompt,
-                    'model': os.getenv('GEMINI_MODEL','gemini-2.5-flash')}
+                    'model': os.getenv('GEMINI_MODEL','gemini-3.5-flash-lite')}
         if len(response.tool_calls) > 8: raise ValueError('Model exceeded the tool-call budget. Narrow the question.')
         for call in response.tool_calls:
             try:

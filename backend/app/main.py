@@ -9,6 +9,7 @@ from fastapi import FastAPI, UploadFile, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from . import storage
+from .provider_errors import provider_failure
 from .analysis import read_archive, analyze, impact
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -45,7 +46,7 @@ def add_project(name, content):
 @app.get('/api/health')
 def health():
     return {'status':'ok','gemini_configured':bool(os.getenv('GOOGLE_API_KEY')),
-            'model':os.getenv('GEMINI_MODEL','gemini-2.5-flash')}
+            'model':os.getenv('GEMINI_MODEL','gemini-3.5-flash-lite')}
 
 @app.get('/api/profile')
 def profile(): return storage.get('profile','default') or Profile().model_dump()
@@ -111,6 +112,10 @@ def ask(pid: str, question: Question):
         storage.save('session',sid,session)
         return {'session_id':sid,**turn}
     except ValueError as exc: raise HTTPException(400,str(exc))
-    except Exception:
-        raise HTTPException(502,'Analysis unavailable. Check API quota, model access, network connection, and local embedding model installation, then retry.')
+    except Exception as exc:
+        failure = provider_failure(exc)
+        if failure:
+            status, message = failure
+            raise HTTPException(status, message) from None
+        raise HTTPException(502,'Analysis unavailable. Check the local embedding model and network connection, then retry.') from None
     finally: analysis_lock.release()
