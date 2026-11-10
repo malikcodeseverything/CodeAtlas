@@ -1,0 +1,10 @@
+fastapi>=0.115,<1
+uvicorn[standard]>=0.34,<1
+python-multipart>=0.0.20,<1
+python-dotenv>=1,<2
+langchain-google-genai>=3,<5
+langchain-core>=0.3,<2
+sentence-transformers>=3,<6
+numpy>=2,<3
+pytest>=8,<10
+httpx>=0.28,<1

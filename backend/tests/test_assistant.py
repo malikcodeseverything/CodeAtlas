@@ -1,0 +1,51 @@
+import numpy as np
+import pytest
+from langchain_core.messages import AIMessage, ToolMessage
+from backend.app import assistant, retrieval, storage
+from backend.app.analysis import analyze
+
+@pytest.fixture
+def project():
+    return analyze({'pricing.py':'def total(): return 1','checkout.py':'from pricing import total\ndef checkout(): return total()'})
+
+def test_rag_persists_vectors_and_ranks_chunks(tmp_path,monkeypatch,project):
+    monkeypatch.setattr(storage,'DB',tmp_path/'rag.db')
+    class Encoder:
+        calls=[]
+        def encode(self,texts,normalize_embeddings):
+            self.calls.append(texts)
+            return np.array([[1.,0.] if t == 'pricing' or t.startswith('pricing.py') else [0.,1.] for t in texts])
+    encoder=Encoder()
+    monkeypatch.setattr(retrieval,'encoder',lambda:encoder)
+    first=retrieval.retrieve('p',project,'pricing',k=1)
+    second=retrieval.retrieve('p',project,'pricing',k=1)
+    assert first[0]['file']=='pricing.py' and second==first
+    assert len(encoder.calls)==3 # one document embedding call, two query calls
+    assert storage.get('index','p')['model']
+
+def test_model_selected_tool_result_and_history_reach_final_call(monkeypatch,project):
+    monkeypatch.setenv('GOOGLE_API_KEY','test-not-a-real-key')
+    monkeypatch.setattr(assistant,'retrieve',lambda *args: [{'file':'pricing.py','line':1,'source':'def total(): return 1','score':1.0}])
+    class Model:
+        calls=[]
+        def __init__(self,**kwargs): pass
+        def bind_tools(self,tools):
+            assert {t.name for t in tools}=={'inspect_component','search_code','list_components'}
+            return self
+        def invoke(self,messages):
+            self.calls.append(list(messages))
+            if len(self.calls)==1:
+                return AIMessage(content='',tool_calls=[{'name':'inspect_component','args':{'component_id':'pricing.py::total'},'id':'call1','type':'tool_call'}])
+            assert any(isinstance(m,ToolMessage) and 'checkout' in m.content for m in messages)
+            return AIMessage(content='Confirmed caller: checkout.py:2. Runtime effects remain uncertain.')
+    monkeypatch.setattr(assistant,'ChatGoogleGenerativeAI',Model)
+    result=assistant.run('p',project,{'experience':'Beginner'},'What changes?','pricing.py::total',[{'request':'Earlier request','answer':'Earlier answer'}])
+    assert result['tools'][0]['name']=='inspect_component'
+    assert 'Beginner' in result['system_prompt']
+    assert 'Earlier request' in [m.content for m in Model.calls[0]]
+    assert 'checkout.py:2' in result['answer']
+
+def test_missing_key_is_actionable(monkeypatch,project):
+    monkeypatch.delenv('GOOGLE_API_KEY',raising=False)
+    with pytest.raises(ValueError,match='GOOGLE_API_KEY'):
+        assistant.run('p',project,{},'help',None,[])
