@@ -11,6 +11,7 @@ import {ProfilePanel} from './components/ProfilePanel';
 import {EXAMPLE_ARCHIVE, exampleFiles} from './fixtures/auth';
 import {emptyLayout, layoutImpact, layoutOverview, mostDependedOn, relations} from './graph';
 import {api, jsonBody} from './api';
+import {requestAnalysis} from './conversation';
 import type {Depth, Profile, Project, ProjectSummary, Session, Turn} from './types';
 
 type Pane = 'files' | 'map' | 'report';
@@ -102,9 +103,15 @@ export default function App() {
     if (busy || !request || !project) return;
     setBusy('Analyzing'); setError(''); setPending(request); setQuery(''); setPane('report');
     try {
-      const result = await api<Turn & {session_id: string}>('/projects/' + project.id + '/ask', {method: 'POST', ...jsonBody({request, selected: selected || null, session_id: session})});
-      setTurns(previous => [...previous, result]); setSession(result.session_id);
-      setSessions(await api<Session[]>('/projects/' + project.id + '/sessions'));
+      const result = await requestAnalysis(project.id, {request, selected: selected || null, session_id: session});
+      setTurns(previous => [...previous, result.turn]); setSession(result.turn.session_id);
+      if (result.sessions) setSessions(result.sessions);
+      else {
+        // Keep the newly saved conversation selectable even while the list endpoint is unavailable.
+        setSessions(previous => [{id: result.turn.session_id, project_id: project.id, turns: [...turns, result.turn]},
+          ...previous.filter(saved => saved.id !== result.turn.session_id)]);
+        setNotice('Report saved. The conversation list could not refresh; your next request will still refine this report.');
+      }
     } catch (err) { setError((err as Error).message); setQuery(request); } finally { setPending(null); setBusy(''); }
   }
 
