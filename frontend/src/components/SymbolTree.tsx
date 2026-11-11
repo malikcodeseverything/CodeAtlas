@@ -3,10 +3,10 @@ import {ChevronDown, ChevronRight, Search} from 'lucide-react';
 import {isTest} from '../types';
 import type {Project} from '../types';
 
-type Props = {project: Project | null; selected: string; callers: Map<string, number>; onSelect: (id: string) => void};
+type Props = {project: Project | null; selected: string; onSelect: (id: string) => void; onDelete: () => void; busy: boolean};
 
 /** Files and the functions inside them. Rows show how many calls away they are from the selection. */
-export function SymbolTree({project, selected, callers, onSelect}: Props) {
+export function SymbolTree({project, selected, onSelect, onDelete, busy}: Props) {
   const [query, setQuery] = useState('');
   const [closed, setClosed] = useState<Set<string>>(new Set());
   const input = useRef<HTMLInputElement>(null);
@@ -30,12 +30,11 @@ export function SymbolTree({project, selected, callers, onSelect}: Props) {
 
   return (
     <aside className="explorer-pane" aria-label="Files and functions">
-      <div className="pane-heading"><h2>Files</h2>{project && <span className="pane-count">{project.symbols.length} functions and classes</span>}</div>
+      <div className="pane-heading"><h2>Files</h2></div>
       {project && (
         <label className="tree-search">
           <Search size={14} aria-hidden="true" />
           <input ref={input} value={query} onChange={e => setQuery(e.target.value)} placeholder="Find a function or file" aria-label="Find a function or file" />
-          <kbd>Ctrl K</kbd>
         </label>
       )}
       <div className="tree-scroll">
@@ -49,14 +48,12 @@ export function SymbolTree({project, selected, callers, onSelect}: Props) {
                 <span className="file-path">{path}</span>
               </button>
               {expanded && symbols.map(s => {
-                const distance = callers.get(s.id);
                 return (
                   <button key={s.id} className={'symbol-row' + (selected === s.id ? ' is-selected' : '')} aria-current={selected === s.id ? 'true' : undefined}
                     onClick={() => onSelect(s.id)} title={`${s.qualified_name}, line ${s.line}`}>
                     <span className="symbol-name">{s.qualified_name}</span>
                     {isTest(s) && <span className="node-tag">test</span>}
                     {s.kind === 'class' && <span className="node-tag">class</span>}
-                    {distance !== undefined && <span className={`distance-mark d${Math.min(distance, 3)}`} title={distance === 1 ? 'Calls the selection directly' : `${distance} calls away from the selection`}>{distance}</span>}
                   </button>
                 );
               })}
@@ -66,6 +63,7 @@ export function SymbolTree({project, selected, callers, onSelect}: Props) {
         {project && !groups.length && <p className="quiet-note">Nothing matches “{query}”.</p>}
         {!project && <p className="quiet-note">Files appear here once a project is open.</p>}
       </div>
+      {project && <div className="explorer-footer"><button className="link-button" onClick={onDelete} disabled={busy}>Delete project</button></div>}
     </aside>
   );
 }

@@ -1,10 +1,13 @@
-import {useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import type {ComponentProps} from 'react';
-import {Download, LoaderCircle, Plus} from 'lucide-react';
+import {ArrowDown, LoaderCircle} from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {CodeEvidence} from './CodeEvidence';
 import {QueryComposer} from './QueryComposer';
+import {ConversationHistory} from './ConversationHistory';
+import {useThreadScroll} from '../threadScroll';
+import {usePrefersReducedMotion} from '../motion';
 import {isTest} from '../types';
 import type {Depth, Project, Relations, Session, SymbolInfo, Turn} from '../types';
 
@@ -40,6 +43,15 @@ export function ImpactReportPanel(p: Props) {
     const d = p.relations.callers.get(s.id)!;
     (groups.get(d) || groups.set(d, []).get(d)!).push(s);
   }
+  const scroller = useRef<HTMLDivElement>(null);
+  const reducedMotion = usePrefersReducedMotion();
+  const [historyChoice, setHistoryChoice] = useState<boolean | null>(null);
+  useEffect(() => setHistoryChoice(null), [p.project?.id]);
+  const historyOpen = historyChoice ?? (!p.session && !p.turns.length && !p.pending && p.sessions.length > 0);
+  const thread = useThreadScroll({
+    scroller, pending: p.pending, turnCount: p.turns.length, reducedMotion,
+    conversationKey: `${p.project?.id || ''}|${p.session || 'new'}`,
+  });
   const unresolvedNearby = p.project
     ? p.project.unresolved.filter(u => u.source === p.selected || p.relations.callers.has(u.source)).length
     : 0;
@@ -47,28 +59,26 @@ export function ImpactReportPanel(p: Props) {
   return (
     <aside className="report-pane" aria-label="Report">
       <div className="pane-heading"><h2>Report</h2></div>
-      <div className="report-scroll">
+      <div className="report-body">
+      <div className="report-scroll" ref={scroller} tabIndex={-1}>
         {p.project && (
           <section className="scope">
             {chosen ? <>
               <h3><code>{chosen.name}</code></h3>
-              <p className="scope-location">{chosen.file}, lines {chosen.line} to {chosen.end_line}</p>
-              <p className="scope-summary">{summary(p.relations, p.depth)} These links come from static analysis; nothing has been run.</p>
+              <p className="scope-location">{chosen.file}:{chosen.line}</p>
             </> : <>
               <h3>Whole project</h3>
-              <p className="scope-summary">Questions are answered from source retrieved across the project. Pick a function to see what depends on it.</p>
+              <p className="scope-location">Pick a function to see what depends on it.</p>
             </>}
           </section>
         )}
 
         {chosen && p.relations.affected.length > 0 && (
-          <section className="dependents">
-            <div className="section-heading">
-              <h3>Depends on it</h3>
-              {p.relations.tests.length > 0 && (
-                <label className="check"><input type="checkbox" checked={includeTests} onChange={e => setIncludeTests(e.target.checked)} />Include tests</label>
-              )}
-            </div>
+          <details className="dependents">
+            <summary>{summary(p.relations, p.depth)}</summary>
+            {p.relations.tests.length > 0 && (
+              <label className="check"><input type="checkbox" checked={includeTests} onChange={e => setIncludeTests(e.target.checked)} />Include tests</label>
+            )}
             {[...groups].map(([d, symbols]) => (
               <div key={d} className={`dependent-group d${Math.min(d, 3)}`}>
                 <h4>{distanceLabel(d)} <span className="quiet">{symbols.length}</span></h4>
@@ -83,34 +93,26 @@ export function ImpactReportPanel(p: Props) {
             {unresolvedNearby > 0 && (
               <p className="caution">{plural(unresolvedNearby, 'call')} inside these functions couldn’t be resolved, so some callers may be missing.</p>
             )}
-          </section>
+          </details>
         )}
 
         <CodeEvidence symbol={chosen} />
 
         {p.project && (
           <section className="conversation">
-            <div className="section-heading">
-              <h3>Conversation</h3>
-              <div className="inline-actions">
-                <button className="button small" onClick={p.onNewConversation} disabled={p.busy || (!p.turns.length && !p.session)}><Plus size={13} aria-hidden="true" />New</button>
-                <button className="button small" onClick={p.onExport} disabled={!p.turns.length}><Download size={13} aria-hidden="true" />Export evidence</button>
-              </div>
-            </div>
-            {p.sessions.length > 0 && (
-              <select className="session-select" aria-label="Saved conversations" value={p.session || ''} disabled={p.busy} onChange={e => p.onSession(e.target.value)}>
-                <option value="">New conversation</option>
-                {p.sessions.map(s => <option key={s.id} value={s.id}>{s.turns[0]?.request.slice(0, 64) || 'Untitled'}</option>)}
-              </select>
-            )}
+            <ConversationHistory project={p.project} sessions={p.sessions} session={p.session} open={historyOpen} busy={p.busy}
+              canStartNew={!!(p.turns.length || p.session)} canExport={p.turns.length > 0}
+              onToggle={() => setHistoryChoice(!historyOpen)}
+              onSession={id => { setHistoryChoice(false); p.onSession(id); }}
+              onNewConversation={() => { setHistoryChoice(false); p.onNewConversation(); }} onExport={p.onExport} />
             {!p.turns.length && !p.pending && (
-              <p className="quiet-note">Describe a change below. The first report uses your preferences, retrieved source and the call graph; follow-ups refine it with the conversation so far.</p>
+              <p className="quiet-note">Describe a change below to get a report.</p>
             )}
             {p.turns.map((turn, i) => (
-              <article className="turn" key={i}>
+              <article className={'turn' + (thread.fresh === i ? ' is-fresh' : '')} key={i} ref={thread.turnRef(i)}>
                 <header className="turn-header">
                   <span className="turn-label">{i === 0 ? 'First report' : `Refinement ${i}`}</span>
-                  <span className="quiet">{nameOf(turn.selected) ? `about ${nameOf(turn.selected)}, ` : ''}{turn.model}</span>
+                  <span className="quiet">{nameOf(turn.selected) || 'Whole project'}</span>
                 </header>
                 <p className="turn-request">{turn.request}</p>
                 <div className="report-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]}>{turn.answer}</ReactMarkdown></div>
@@ -131,7 +133,7 @@ export function ImpactReportPanel(p: Props) {
               </article>
             ))}
             {p.pending && (
-              <article className="turn pending" aria-live="polite">
+              <article className="turn pending" ref={thread.pendingRef}>
                 <header className="turn-header"><span className="turn-label">{p.turns.length ? `Refinement ${p.turns.length}` : 'First report'}</span></header>
                 <p className="turn-request">{p.pending}</p>
                 <p className="pending-status"><LoaderCircle size={14} className="spinning" aria-hidden="true" />Retrieving source, then waiting for Gemini. This can take up to a minute.</p>
@@ -140,15 +142,15 @@ export function ImpactReportPanel(p: Props) {
           </section>
         )}
 
-        {p.project && (
-          <footer className="report-footnotes">
-            <p>{p.project.limitations}</p>
-            {p.project.warnings.length > 0 && (
-              <details><summary>{plural(p.project.warnings.length, 'file')} couldn’t be parsed</summary>{p.project.warnings.map((w, i) => <p key={i}><code>{w}</code></p>)}</details>
-            )}
-          </footer>
+        {p.project && p.project.warnings.length > 0 && (
+          <details className="report-footnotes"><summary>{plural(p.project.warnings.length, 'file')} couldn’t be parsed</summary>{p.project.warnings.map((w, i) => <p key={i}><code>{w}</code></p>)}</details>
         )}
       </div>
+      {thread.unseen !== null && (
+        <button className="jump-latest" onClick={thread.jumpToUnseen}><ArrowDown size={14} aria-hidden="true" />New response</button>
+      )}
+      </div>
+      <p className="visually-hidden" role="status" aria-live="polite">{thread.announcement}</p>
       <QueryComposer {...p.composer} />
     </aside>
   );

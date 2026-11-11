@@ -1,7 +1,7 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import type {CSSProperties, FormEvent} from 'react';
 import {zipSync, strToU8} from 'fflate';
-import {LoaderCircle, Trash2, X} from 'lucide-react';
+import {X} from 'lucide-react';
 import {WorkspaceHeader} from './components/WorkspaceHeader';
 import {SymbolTree} from './components/SymbolTree';
 import {DependencyCanvas} from './components/DependencyCanvas';
@@ -21,7 +21,7 @@ export default function App() {
   const [project, setProject] = useState<Project | null>(null);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [selected, setSelected] = useState('');
-  const [depth, setDepth] = useState<Depth>('transitive');
+  const depth: Depth = 'transitive';
   const [explorerWidth, setExplorerWidth] = useState(250);
   const [reportWidth, setReportWidth] = useState(440);
   const [explorerOpen, setExplorerOpen] = useState(() => window.innerWidth >= 1100);
@@ -32,14 +32,15 @@ export default function App() {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [online, setOnline] = useState<boolean | null>(null);
   const [ready, setReady] = useState(false);
-  const [model, setModel] = useState('');
   const [turns, setTurns] = useState<Turn[]>([]);
   const [pending, setPending] = useState<string | null>(null);
   const [session, setSession] = useState<string | null>(null);
   const [sessions, setSessions] = useState<Session[]>([]);
   const upload = useRef<HTMLInputElement>(null);
+  const [reportNews, setReportNews] = useState(false);
+  const paneRef = useRef<Pane>('map');
+  paneRef.current = pane;
 
   const rel = useMemo(() => relations(project ?? emptyProject, selected, depth), [project, selected, depth]);
   const layout = useMemo(() => !project ? emptyLayout('none') : selected ? layoutImpact(project, selected, rel) : layoutOverview(project), [project, selected, rel]);
@@ -53,7 +54,7 @@ export default function App() {
     setError(''); setBusy('Opening project');
     try {
       const [p, history] = await Promise.all([api<Project>('/projects/' + id), api<Session[]>('/projects/' + id + '/sessions')]);
-      activate(p, history); setOnline(true);
+      activate(p, history);
     } catch (e) { setError((e as Error).message); } finally { setBusy(''); }
   }, [activate]);
 
@@ -64,8 +65,8 @@ export default function App() {
         api<ProjectSummary[]>('/projects'), api<Profile>('/profile'), api<{gemini_configured: boolean; model: string}>('/health'),
       ]);
       if (!live) return;
-      if (health.status === 'fulfilled') { setOnline(true); setReady(health.value.gemini_configured); setModel(health.value.model); }
-      else { setOnline(false); setError(health.reason.message); }
+      if (health.status === 'fulfilled') setReady(health.value.gemini_configured);
+      else setError(health.reason.message);
       if (saved.status === 'fulfilled') setProfile(saved.value);
       if (list.status === 'fulfilled') { setProjects(list.value); if (list.value[0]) void open(list.value[0].id); }
     })();
@@ -86,7 +87,7 @@ export default function App() {
     try {
       const form = new FormData(); form.append('file', file);
       const p = await api<Project>('/projects', {method: 'POST', body: form});
-      activate(p); setOnline(true); await refresh(); setPane('map');
+      activate(p); await refresh(); setPane('map');
     } catch (e) { setError((e as Error).message); } finally { setBusy(''); }
   }
 
@@ -105,6 +106,7 @@ export default function App() {
     try {
       const result = await requestAnalysis(project.id, {request, selected: selected || null, session_id: session});
       setTurns(previous => [...previous, result.turn]); setSession(result.turn.session_id);
+      if (paneRef.current !== 'report') setReportNews(true); // narrow screens: flag the Report tab
       if (result.sessions) setSessions(result.sessions);
       else {
         // Keep the newly saved conversation selectable even while the list endpoint is unavailable.
@@ -156,18 +158,20 @@ export default function App() {
 
   return (
     <div className={`workbench pane-${pane}${explorerOpen ? '' : ' explorer-hidden'}`} style={style}>
-      <WorkspaceHeader projects={projects} projectId={project?.id || null} busy={!!busy} explorerOpen={explorerOpen} profile={profile}
-        onProject={id => void open(id)} onUpload={() => upload.current?.click()} onExample={() => void openExample()}
+      <WorkspaceHeader projects={projects} projectId={project?.id || null} busy={!!busy} explorerOpen={explorerOpen}
+        onProject={id => void open(id)} onUpload={() => upload.current?.click()}
         onToggleExplorer={() => setExplorerOpen(v => !v)} onSettings={() => setSettings(true)} />
       <input ref={upload} type="file" accept=".zip,application/zip" hidden
         onChange={e => { const f = e.target.files?.[0]; if (f) void ingest(f, 'Parsing ' + f.name); e.target.value = ''; }} />
 
       <nav className="pane-tabs" aria-label="Views">
         {(['files', 'map', 'report'] as Pane[]).map(v => (
-          <button key={v} aria-pressed={pane === v} onClick={() => setPane(v)}>{v === 'files' ? 'Files' : v === 'map' ? 'Map' : 'Report'}</button>
+          <button key={v} aria-pressed={pane === v} className={v === 'report' && reportNews ? 'has-news' : undefined}
+            onClick={() => { setPane(v); if (v === 'report') setReportNews(false); }}>{v === 'files' ? 'Files' : v === 'map' ? 'Map' : 'Report'}</button>
         ))}
       </nav>
 
+      {busy && !pending && !error && <div className="message is-busy" role="status"><span>{busy}…</span></div>}
       {(error || notice) && (
         <div className={'message' + (error ? ' is-error' : '')} role={error ? 'alert' : 'status'}>
           <span>{error || notice}</span>
@@ -176,10 +180,10 @@ export default function App() {
       )}
 
       <main className="panes">
-        <SymbolTree project={project} selected={selected} callers={rel.callers} onSelect={select} />
+        <SymbolTree project={project} selected={selected} onSelect={select} onDelete={removeProject} busy={!!busy} />
         <PaneSeparator label="Resize file list" value={explorerWidth} min={190} max={380} onChange={setExplorerWidth} className="explorer-separator" />
-        <DependencyCanvas project={project} layout={layout} selected={selected} depth={depth} busy={!!busy}
-          onSelect={setSelected} onDepth={setDepth} onUpload={() => upload.current?.click()} onExample={() => void openExample()} />
+        <DependencyCanvas project={project} layout={layout} selected={selected} busy={!!busy}
+          onSelect={setSelected} onUpload={() => upload.current?.click()} onExample={() => void openExample()} />
         <PaneSeparator label="Resize report" value={reportWidth} min={360} max={680} onChange={setReportWidth} reverse />
         <ImpactReportPanel project={project} selected={selected} relations={rel} depth={depth} onSelect={setSelected}
           turns={turns} pending={pending} sessions={sessions} session={session} busy={!!busy}
@@ -189,18 +193,6 @@ export default function App() {
             ready, scopeName: chosen?.name, onWholeProject: () => setSelected(''),
           }} />
       </main>
-
-      <footer className="status-bar">
-        <span className="status-item">
-          {busy ? <><LoaderCircle size={12} className="spinning" aria-hidden="true" />{busy}</>
-            : <><span className={'status-dot' + (online ? ' is-on' : online === false ? ' is-off' : '')} />{online ? 'Local API connected' : online === false ? 'API offline' : 'Connecting'}</>}
-        </span>
-        <span className="status-item status-right">
-          {project && <span>{project.unresolved.length} unresolved call sites</span>}
-          <span>{ready ? `Gemini ready, ${model}` : 'Gemini key not set'}</span>
-          {project && <button className="link-button" onClick={removeProject} disabled={!!busy}><Trash2 size={12} aria-hidden="true" />Delete project</button>}
-        </span>
-      </footer>
 
       {settings && <ProfilePanel profile={profile} onSave={saveProfile} onClose={closeSettings} busy={!!busy} />}
     </div>

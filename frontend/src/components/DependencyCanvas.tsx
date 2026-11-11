@@ -1,6 +1,7 @@
 import {useEffect, useMemo, useRef, useState} from 'react';
-import {ReactFlow, ReactFlowProvider, Background, BackgroundVariant, Controls, useReactFlow, useStore} from '@xyflow/react';
-import type {Depth, Project} from '../types';
+import {ReactFlow, ReactFlowProvider, useReactFlow, useStore} from '@xyflow/react';
+import {Maximize2} from 'lucide-react';
+import type {Project} from '../types';
 import {isTest} from '../types';
 import type {MapLayout, Orientation, Placement} from '../graph';
 import {fitZoom, NODE_H, NODE_W, place} from '../graph';
@@ -19,8 +20,8 @@ const SWITCH_MARGIN = 1.12; // only change orientation when the other one is cle
 const ANIMATION_LIMIT = 140;
 
 type Props = {
-  project: Project | null; layout: MapLayout; selected: string; depth: Depth;
-  onSelect: (id: string) => void; onDepth: (depth: Depth) => void;
+  project: Project | null; layout: MapLayout; selected: string;
+  onSelect: (id: string) => void;
   onUpload: () => void; onExample: () => void; busy: boolean;
 };
 
@@ -31,14 +32,7 @@ export function DependencyCanvas(p: Props) {
       <div className="pane-heading map-heading">
         <div className="map-title">
           <h2>{chosen ? <>What depends on <code>{chosen.name}</code></> : p.project ? 'Calls across the whole project' : 'Impact map'}</h2>
-          {chosen && <span className="map-subtitle">{chosen.file}, line {chosen.line}</span>}
         </div>
-        {chosen && (
-          <div className="segmented" role="group" aria-label="How far to follow callers">
-            <button aria-pressed={p.depth === 'direct'} onClick={() => p.onDepth('direct')}>Direct callers</button>
-            <button aria-pressed={p.depth === 'transitive'} onClick={() => p.onDepth('transitive')}>All callers</button>
-          </div>
-        )}
       </div>
       <div className="map-body">
         {p.project
@@ -53,12 +47,6 @@ export function DependencyCanvas(p: Props) {
               <small>Up to 10 MB of Python source. Reports send relevant code to Google Gemini, so only upload code you’re allowed to share.</small>
             </div>}
         {p.project && <MapCaption project={p.project} layout={p.layout} name={chosen?.name} />}
-      </div>
-      <div className="map-legend" aria-label="Legend">
-        <span><i className="swatch line-impact" />Calls toward the selection</span>
-        <span><i className="swatch line-call" />Called by the selection</span>
-        <span><i className="swatch box-callee" />Callee</span>
-        <span><i className="swatch text-unresolved">2</i>Unresolved calls can hide callers</span>
       </div>
     </section>
   );
@@ -106,8 +94,6 @@ function MapView({project, layout, onSelect}: {project: Project; layout: MapLayo
     const step = Math.min(210, 900 / Math.max(1, layout.maxDistance));
     const ripple = (distance: number) => 90 + Math.max(0, distance - 1) * step;
     const byId = new Map(layout.nodes.map(n => [n.id, n]));
-    const unresolved = new Map<string, number>();
-    for (const u of project.unresolved) unresolved.set(u.source, (unresolved.get(u.source) || 0) + 1);
 
     const anchorOf = (id: string) => {
       const node = byId.get(id)!;
@@ -129,7 +115,7 @@ function MapView({project, layout, onSelect}: {project: Project; layout: MapLayo
         id: n.id, type: 'map', zIndex: 1, x: n.x, y: n.y, w: NODE_W, h: NODE_H,
         data: {
           name: n.symbol.name, qualified: n.symbol.qualified_name, location: `${n.symbol.file.split('/').pop()}:${n.symbol.line}`, path: `${n.symbol.file}:${n.symbol.line}`,
-          role: n.role, test: isTest(n.symbol), kind: n.symbol.kind, unresolved: unresolved.get(n.id) || 0, pulse: layout.key,
+          role: n.role, test: isTest(n.symbol), kind: n.symbol.kind, pulse: layout.key,
         },
         enterDelay: n.role === 'selected' ? 0 : n.role === 'callee' ? 200 : ripple(layout.mode === 'overview' ? n.col + 1 : n.distance) + 170,
         anchorId: anchorOf(n.id),
@@ -172,7 +158,9 @@ function MapView({project, layout, onSelect}: {project: Project; layout: MapLayo
   }), [frame.edges, hovered]);
 
   return (
+    <>
     <ReactFlow
+      proOptions={{hideAttribution: true}}
       className={'impact-flow' + (hovered ? ' has-hover' : '')}
       nodes={frame.nodes} edges={shownEdges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
       minZoom={0.2} maxZoom={1.25} zoomOnDoubleClick={false}
@@ -182,8 +170,9 @@ function MapView({project, layout, onSelect}: {project: Project; layout: MapLayo
       onNodeMouseLeave={() => setHovered(null)}
       onPaneClick={() => setHovered(null)}
     >
-      <Background variant={BackgroundVariant.Lines} gap={160} color="#DCE7EB" lineWidth={1} />
-      <Controls showInteractive={false} position="bottom-right" fitViewOptions={{padding: 0.16, duration: MOVE_MS, ease: glide}} />
     </ReactFlow>
+    <button className="icon-button map-fit" aria-label="Fit map to view" title="Fit to view"
+      onClick={() => void fitBounds(placement.bounds, {padding: 0.16, duration: MOVE_MS, ease: glide})}><Maximize2 size={15} /></button>
+    </>
   );
 }

@@ -5,7 +5,7 @@ import type {MapRole} from '../graph';
 
 export type MapNodeData = {
   name: string; qualified: string; location: string; path: string; role: MapRole;
-  test: boolean; kind: string; unresolved: number; pulse: string;
+  test: boolean; kind: string; pulse: string;
 };
 export type MapFlowNode = Node<MapNodeData, 'map'>;
 export type BandNodeData = {label: string; tone: string};
@@ -29,10 +29,7 @@ export const AstNode = memo(function AstNode({data}: NodeProps<MapFlowNode>) {
           {data.kind === 'class' && <span className="node-tag">class</span>}
           <span className="map-node-label">{data.name}</span>
         </div>
-        <div className="map-node-meta">
-          <span className="map-node-location">{data.location}</span>
-          {data.unresolved > 0 && <span className="map-node-unresolved">{data.unresolved} unresolved</span>}
-        </div>
+        <div className="map-node-meta"><span className="map-node-location">{data.location}</span></div>
         {data.role === 'selected' && <span key={data.pulse} className="ripple-ring" aria-hidden="true" />}
       </div>
     </div>

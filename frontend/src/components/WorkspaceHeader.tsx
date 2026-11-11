@@ -1,14 +1,13 @@
 import {PanelLeft, SlidersHorizontal, Upload} from 'lucide-react';
-import type {Profile, ProjectSummary} from '../types';
+import type {ProjectSummary} from '../types';
 
 type Props = {
-  projects: ProjectSummary[]; projectId: string | null; busy: boolean; explorerOpen: boolean; profile: Profile;
-  onProject: (id: string) => void; onUpload: () => void; onExample: () => void;
+  projects: ProjectSummary[]; projectId: string | null; busy: boolean; explorerOpen: boolean;
+  onProject: (id: string) => void; onUpload: () => void;
   onToggleExplorer: () => void; onSettings: () => void;
 };
 
 export function WorkspaceHeader(p: Props) {
-  const preferences = [p.profile.experience, p.profile.detail.toLowerCase(), p.profile.risk.toLowerCase()].join(', ');
   return (
     <header className="workspace-header">
       <button className="icon-button explorer-toggle" aria-label={p.explorerOpen ? 'Hide files' : 'Show files'} aria-pressed={p.explorerOpen} onClick={p.onToggleExplorer}>
@@ -22,10 +21,9 @@ export function WorkspaceHeader(p: Props) {
         </select>
       )}
       <div className="header-actions">
-        <button className="button" onClick={p.onExample} disabled={p.busy}>Open example</button>
         <button className="button" onClick={p.onUpload} disabled={p.busy} aria-label="Upload ZIP"><Upload size={14} aria-hidden="true" /><span className="button-label">Upload ZIP</span></button>
-        <button className="button preferences-button" onClick={p.onSettings} aria-label={`Developer preferences: ${preferences}`}>
-          <SlidersHorizontal size={14} aria-hidden="true" /><span className="preferences-summary">{preferences}</span>
+        <button className="button" onClick={p.onSettings} aria-label="Preferences">
+          <SlidersHorizontal size={14} aria-hidden="true" /><span className="button-label">Preferences</span>
         </button>
       </div>
     </header>

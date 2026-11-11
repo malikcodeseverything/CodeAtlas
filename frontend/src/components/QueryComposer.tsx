@@ -1,4 +1,4 @@
-import {ArrowUp, LoaderCircle} from 'lucide-react';
+import {ArrowUp, LoaderCircle, X} from 'lucide-react';
 import type {FormEvent} from 'react';
 
 type Props = {
@@ -10,38 +10,28 @@ type Props = {
 const LIMIT = 6000;
 
 export function QueryComposer(p: Props) {
-  const suggestions = p.refining
-    ? ['Only list confirmed callers.', 'Explain the highest risk in more detail.', 'Make the report shorter.']
-    : p.scopeName
-      ? ['What could break if its return type changes?', 'Which tests should I update?', 'Propose a safe refactor.']
-      : ['Which functions have the most code depending on them?', 'Where would a change be hardest to contain?'];
   const length = p.query.length;
   return (
     <form className="composer" onSubmit={p.onSubmit}>
-      <div className="composer-scope">
-        {p.scopeName
-          ? <>Asking about <code>{p.scopeName}</code><button type="button" className="link-button" onClick={p.onWholeProject} disabled={p.busy}>Ask about the whole project</button></>
-          : <>Asking about the whole project</>}
-      </div>
       <div className="composer-field">
+        {p.scopeName && (
+          <span className="scope-chip">{p.scopeName}
+            <button type="button" onClick={p.onWholeProject} disabled={p.busy} aria-label="Ask about the whole project instead" title="Ask about the whole project instead"><X size={12} /></button>
+          </span>
+        )}
         <textarea id="impact-query" aria-label={p.refining ? 'Follow-up request' : 'Change request'} maxLength={LIMIT} rows={2} value={p.query}
           disabled={p.disabled}
-          placeholder={p.refining ? 'Refine the report, for example “focus on the API routes”' : 'Describe the change you’re planning'}
+          placeholder={p.refining ? 'Refine the report' : p.scopeName ? 'What are you planning to change?' : 'Ask about the whole project'}
           onChange={e => p.onChange(e.target.value)}
           onKeyDown={e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); e.currentTarget.form?.requestSubmit(); } }} />
-        <button className="button primary send" type="submit" disabled={p.busy || p.disabled || !p.query.trim()}>
-          {p.busy ? <LoaderCircle size={15} className="spinning" aria-hidden="true" /> : <ArrowUp size={15} aria-hidden="true" />}
-          {p.refining ? 'Refine' : 'Analyze'}
-        </button>
-      </div>
-      <div className="composer-meta">
-        <span>{length.toLocaleString()} of {LIMIT.toLocaleString()} characters, about {Math.ceil(length / 4).toLocaleString()} tokens</span>
-        <span>Ctrl or ⌘ + Enter to send</span>
+        <div className="composer-bar">
+          <span className="composer-count">{length > 0 ? `${length.toLocaleString()} / ${LIMIT.toLocaleString()} characters, ~${Math.ceil(length / 4).toLocaleString()} tokens` : ''}</span>
+          <button className="send" type="submit" disabled={p.busy || p.disabled || !p.query.trim()} aria-label={p.refining ? 'Refine' : 'Analyze'} title={p.refining ? 'Refine' : 'Analyze'}>
+            {p.busy ? <LoaderCircle size={16} className="spinning" aria-hidden="true" /> : <ArrowUp size={16} aria-hidden="true" />}
+          </button>
+        </div>
       </div>
       {!p.ready && <p className="composer-warning">Reports need GOOGLE_API_KEY in .env. Add it, then restart the API.</p>}
-      <div className="suggestions">
-        {suggestions.map(s => <button type="button" key={s} disabled={p.disabled} onClick={() => p.onChange(s)}>{s}</button>)}
-      </div>
     </form>
   );
 }
