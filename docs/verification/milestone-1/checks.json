@@ -1,0 +1,69 @@
+{
+  "baseline_commit": "72ad7dce59aa25cfa4a1ee1d9ce5217aa45bb53e",
+  "date": "2026-11-10",
+  "environment": "localhost; isolated temporary SQLite database; actual Gemini API; synthetic auth example only",
+  "automated": {
+    "backend_tests_passed": 34,
+    "frontend_tests_passed": 20,
+    "production_build": "passed",
+    "build_advisory": "Vite JavaScript bundle exceeds 500 kB; not a build failure"
+  },
+  "browser_checks": [
+    {
+      "check": "Example ingestion, graph, live first report, RAG/tool trace, completion announcement and automatic answer reveal",
+      "passed": true,
+      "details": "One real inspect_component tool call; answer start at 119.75px inside report viewport 104\u2013567px."
+    },
+    {
+      "check": "Context survives graph selection change",
+      "passed": true,
+      "details": "After selecting health_check, the two-sentence refinement still explains verify_jwt_token and authenticate_user."
+    },
+    {
+      "check": "Mobile completion while Report is hidden",
+      "passed": true,
+      "details": "Report tab displayed new-response indicator; reopening revealed the new answer inside the report viewport and cleared indicator."
+    },
+    {
+      "check": "Reading older content is not interrupted",
+      "passed": true,
+      "details": "Home during generation kept scrollTop at 0; New response button appeared after completion. Direct-caller answer listed only authenticate_user at auth/session.py:5."
+    },
+    {
+      "check": "Jump to newest answer and export",
+      "passed": true,
+      "details": "Jump cleared its indicator and brought the answer into the report viewport; Export evidence downloaded JSON via the actual UI."
+    },
+    {
+      "check": "Reload and four-turn conversation persistence",
+      "passed": true,
+      "details": "After reload, two saved conversations were listed. Reopening the token conversation restored all four turns, its final saved graph focus, and active-history marking."
+    },
+    {
+      "check": "Developer preferences persist",
+      "passed": true,
+      "details": "Beginner and Detailed preferences were saved through the UI, then confirmed after reload."
+    },
+    {
+      "check": "Separate conversations do not mix turns",
+      "passed": true,
+      "details": "Switching from the four-turn token conversation to the independent health conversation showed exactly one health answer."
+    },
+    {
+      "check": "Backend restart preserves projects and conversation history",
+      "passed": true,
+      "details": "Restarted the verification API using the same SQLite file; browser reload still lists the project and both conversations."
+    },
+    {
+      "check": "Desktop UI and browser console",
+      "passed": true,
+      "details": "Desktop file explorer, dependency map, history drawer and saved conversation are usable at 1440\u00d7900; no browser console errors recorded."
+    }
+  ],
+  "limitations": [
+    "Keyboard Home scroll preservation was exercised; every possible input device and reduced-motion OS configuration was not retested.",
+    "Browser interactions were performed manually through the automation tools, not by an independently runnable Playwright suite.",
+    "The source example was analyzed, not executed. These results do not establish arbitrary repository analysis accuracy.",
+    "This is milestone-one UI/context evidence, not the later three-profile evaluation."
+  ]
+}

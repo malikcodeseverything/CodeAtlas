@@ -1,0 +1,11 @@
+{
+  "auth/tokens.py": "from jose import jwt\n\ndef verify_jwt_token(token: str) -> dict:\n    payload = jwt.decode(token, PUBLIC_KEY, algorithms=[\"RS256\"])\n    return {\"user_id\": payload[\"sub\"], \"scopes\": payload.get(\"scopes\", [])}\n",
+  "auth/session.py": "from fastapi import HTTPException\nfrom .tokens import verify_jwt_token\n\ndef authenticate_user(token: str) -> dict:\n    claims = verify_jwt_token(token)\n    if not claims.get(\"user_id\"):\n        raise HTTPException(status_code=401, detail=\"Invalid token\")\n    return {\"id\": claims[\"user_id\"], \"scopes\": claims[\"scopes\"]}\n\ndef get_current_user(token: str) -> dict:\n    return authenticate_user(token)\n\ndef require_admin(token: str) -> dict:\n    user = get_current_user(token)\n    if \"admin\" not in user[\"scopes\"]:\n        raise HTTPException(status_code=403, detail=\"Forbidden\")\n    return user\n",
+  "api/routes.py": "from fastapi import APIRouter\nfrom auth.session import authenticate_user, get_current_user, require_admin\n\nrouter = APIRouter()\n\n@router.get(\"/me\")\ndef read_profile(token: str) -> dict:\n    return get_current_user(token)\n\n@router.post(\"/sessions\")\ndef create_session(token: str) -> dict:\n    user = authenticate_user(token)\n    return {\"user\": user, \"authenticated\": True}\n\n@router.delete(\"/users/{user_id}\")\ndef delete_user(user_id: str, token: str) -> dict:\n    admin = require_admin(token)\n    return {\"deleted\": user_id, \"actor\": admin[\"id\"]}\n",
+  "tests/test_auth.py": "from auth.session import authenticate_user, get_current_user\n\ndef test_authenticate_user(valid_token):\n    user = authenticate_user(valid_token)\n    assert user[\"id\"] == \"user_123\"\n\ndef test_current_user(valid_token):\n    assert get_current_user(valid_token)[\"id\"] == \"user_123\"\n",
+  "services/health.py": "def health_check() -> dict:\n    return {\"status\": \"ok\"}\n",
+  "auth/__init__.py": "",
+  "api/__init__.py": "",
+  "tests/__init__.py": "",
+  "services/__init__.py": ""
+}
