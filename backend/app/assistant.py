@@ -9,10 +9,25 @@ from .retrieval import retrieve
 
 ROOT = Path(__file__).resolve().parents[2]
 
+
+def historical_request(item):
+    """Replay recorded scope/preferences without inventing metadata for old turns."""
+    try:
+        original = json.loads(item.get('user_prompt', ''))
+    except (TypeError, ValueError):
+        original = {}
+    original_profile = original.get('profile') if isinstance(original, dict) else None
+    return {'request': item['request'], 'selected_component': item.get('selected'),
+            'selection_recorded': 'selected' in item, 'profile': original_profile}
+
 def run(project_id, project, profile, request, selected, history):
     if not os.getenv('GOOGLE_API_KEY'):
         raise ValueError('Set GOOGLE_API_KEY in the local .env file to enable Gemini reports.')
-    evidence = retrieve(project_id, project, request + ' ' + (selected or ''))
+    previous_component = history[-1].get('selected') if history else None
+    retrieval_query = request + ' ' + (selected or '')
+    if history:
+        retrieval_query += '\nPrevious request context: ' + history[-1]['request'][:500] + ' ' + (previous_component or '')
+    evidence = retrieve(project_id, project, retrieval_query)
     @tool
     def inspect_component(component_id: str) -> str:
         """Get source, confirmed callers, downstream impact and unresolved calls for a component ID."""
@@ -30,9 +45,9 @@ def run(project_id, project, profile, request, selected, history):
     system = (ROOT/'prompts/system.txt').read_text().replace('{profile}', json.dumps(profile))
     messages = [SystemMessage(content=system)]
     for item in history[-12:]:
-        messages.append(HumanMessage(content=item['request']))
+        messages.append(HumanMessage(content=json.dumps(historical_request(item))))
         messages.append(AIMessage(content=item['answer']))
-    user_prompt = json.dumps({'request': request, 'profile': profile, 'selected_component': selected,
+    user_prompt = json.dumps({'request': request, 'profile': profile, 'selected_component': selected, 'previous_component': previous_component,
                              'retrieved_context': evidence, 'analysis_limits': project['limitations']})
     messages.append(HumanMessage(content=user_prompt))
     model = ChatGoogleGenerativeAI(model=os.getenv('GEMINI_MODEL','gemini-3.5-flash-lite'),
