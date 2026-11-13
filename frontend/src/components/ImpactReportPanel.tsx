@@ -1,5 +1,5 @@
 import {useEffect, useRef, useState} from 'react';
-import type {ComponentProps} from 'react';
+import type {ComponentProps, ReactNode} from 'react';
 import {ArrowDown, LoaderCircle} from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -17,6 +17,8 @@ type Props = {
   turns: Turn[]; pending: string | null; sessions: Session[]; session: string | null;
   onSession: (id: string) => void; onNewConversation: () => void; onExport: () => void; busy: boolean;
   composer: ComponentProps<typeof QueryComposer>;
+  /** What the project map or file level shows above the conversation; the symbol level uses its own sections. */
+  context?: ReactNode;
 };
 
 const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`;
@@ -61,6 +63,7 @@ export function ImpactReportPanel(p: Props) {
       <div className="pane-heading"><h2>Report</h2></div>
       <div className="report-body">
       <div className="report-scroll" ref={scroller} tabIndex={-1}>
+        {p.context ?? (<>
         {p.project && (
           <section className="scope">
             {chosen ? <>
@@ -97,6 +100,7 @@ export function ImpactReportPanel(p: Props) {
         )}
 
         <CodeEvidence symbol={chosen} />
+        </>)}
 
         {p.project && (
           <section className="conversation">

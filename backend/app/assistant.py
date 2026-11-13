@@ -31,7 +31,18 @@ def run(project_id, project, profile, request, selected, history):
     @tool
     def inspect_component(component_id: str) -> str:
         """Get source, confirmed callers, downstream impact and unresolved calls for a component ID."""
-        return json.dumps(impact(project, component_id))[:24000]
+        result = impact(project, component_id)
+        fields = ('id', 'name', 'file', 'line', 'end_line', 'kind', 'distance')
+        def brief(symbol): return {key: symbol[key] for key in fields if key in symbol}
+        component = {**brief(result['component']), 'source': result['component']['source'][:3000],
+                     'source_truncated': len(result['component']['source']) > 3000}
+        return json.dumps({'component': component,
+                           'affected': [brief(s) for s in result['affected'][:80]],
+                           'affected_total': len(result['affected']),
+                           'calls': [brief(s) for s in result['calls'][:40]], 'calls_total': len(result['calls']),
+                           'unresolved': result['unresolved'][:80], 'unresolved_total': len(result['unresolved']),
+                           'limitations': result['limitations'],
+                           'truncated': len(result['affected']) > 80 or len(result['calls']) > 40 or len(result['unresolved']) > 80})
     @tool
     def search_code(query: str) -> str:
         """Retrieve semantically relevant source chunks for a natural-language code question."""

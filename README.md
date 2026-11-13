@@ -32,7 +32,31 @@ npm run dev
 ```
 After setup, you can also start both servers together with `python3 scripts/dev.py`. Stop with Ctrl+C.
 
-Open http://127.0.0.1:5173. The workspace opens with a labeled authentication example. Select `authenticate_user` in the explorer, switch Direct/Transitive depth, and inspect callers and source evidence. Use the preferences icon to save your developer profile. Ask what changes if the authentication return type changes, then follow up with “Which tests should I update?” The example is ZIP-indexed through the real backend before its first query; generated reports require your Gemini key. Use **Upload ZIP** for your own Python project.
+Open http://127.0.0.1:5173. Saved projects reopen automatically; on an empty workspace use **Open example project**. Select a function, inspect its callers and source, save developer preferences, and ask about a proposed change. Follow up with “Which tests should I update?” Use **Upload ZIP** for your own Python project. Reports require your Gemini key; graph exploration does not.
+
+### Upload limits
+
+Defaults: **50 MB ZIP**, **20 MB expanded Python source**, **1 MB per Python file**, **1,000 Python files**, **20,000 archive entries**, and **10,000 symbols** (decimal MB). Override the `CODEATLAS_MAX_*` settings in `.env.example` through your local `.env`, then restart the API. The UI reads active limits from `/api/health`; excessive uploads return HTTP 413. Python source is checked separately from archive size. Non-Python assets and ignored environments are not persisted. Symlinks, unsafe paths, normalized duplicate paths, encrypted or unreadable source are rejected.
+
+These are application-level limits after multipart parsing, not a public-ingress or distributed denial-of-service guarantee. This app is still intended for a trusted local user. Increasing limits also increases parsing, database, embedding and browser costs. The graph draws at most 180 components, and long source previews load in 200-line increments.
+
+### Analysis and retrieval versions
+
+The project map API groups indexed Python files by directory and separates imports from resolved calls.
+
+Existing projects are reanalyzed from their stored source when opened under analysis version 3; saved conversations remain intact. Existing vector indexes rebuild lazily if source, model or chunk format changes. Function-aware retrieval chunks fit the embedding tokenizer. Ranking combines semantic cosine similarity with identifier matches and a soft file-diversity penalty. Evidence `score` remains cosine similarity; `retrieval_score` is the combined ranking score. Vectors are stored as compact float32 bytes in SQLite JSON rather than lists of decimal floats.
+
+Static edges resolve supported lexical, local-import, relative-import and same-class calls. Dynamic instance calls and ambiguous bindings remain unresolved with reason codes. Module-level calls, inherited dispatch, monkey-patching, decorator execution, re-exports and nonlocal rebinding are not fully resolved. Missing edges never establish safety.
+
+Reproduce the milestone-two checks with:
+
+```sh
+.venv/bin/python scripts/evaluate_milestone2.py
+.venv/bin/python scripts/verify_milestone2_uploads.py
+```
+
+The first command uses local embeddings on a synthetic development dataset; the second uses HTTP integration tests and a temporary database. Neither sends source to Gemini.
+
 
 The first semantic request downloads the configured embedding model (approximately 90 MB for all-MiniLM-L6-v2); internet access and extra loading time are expected. Subsequent runs use its local cache. Graph exploration works without a Gemini key; AI reports require a valid key and embeddings. No fabricated fallback reports are provided.
 

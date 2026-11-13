@@ -1,0 +1,38 @@
+{
+  "limits": {
+    "max_zip_bytes": 50000000,
+    "max_source_bytes": 20000000,
+    "max_file_bytes": 1000000,
+    "max_python_files": 1000,
+    "max_archive_entries": 20000,
+    "max_symbols": 10000
+  },
+  "cases": [
+    {
+      "case": "501 Python files, 1000 symbols, 999 resolved call sites",
+      "passed": true,
+      "zip_bytes": 99678,
+      "elapsed_seconds": 0.059
+    },
+    {
+      "case": "ZIP above old 10 MB compressed-upload limit",
+      "passed": true,
+      "zip_bytes": 11000241,
+      "elapsed_seconds": 0.019,
+      "ignored_asset_stored": false
+    },
+    {
+      "case": "Expanded Python source above 20 MB rejected",
+      "passed": true,
+      "status": 413,
+      "zip_bytes": 22766,
+      "detail": "Archive exceeds the 20,000,000-byte Python-source limit."
+    },
+    {
+      "case": "Server accepts a valid upload after rejecting an oversized one",
+      "passed": true
+    }
+  ],
+  "model_calls": 0,
+  "note": "HTTP integration checks on synthetic archives and a temporary database. Timings are local observations, not performance guarantees."
+}

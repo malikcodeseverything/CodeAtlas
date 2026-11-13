@@ -3,13 +3,18 @@ import {ChevronDown, ChevronRight, Search} from 'lucide-react';
 import {isTest} from '../types';
 import type {Project} from '../types';
 
-type Props = {project: Project | null; selected: string; onSelect: (id: string) => void; onDelete: () => void; busy: boolean};
+type Props = {
+  project: Project | null; selected: string; currentFile: string;
+  onSelect: (id: string) => void; onOpenFile: (path: string) => void; onDelete: () => void; busy: boolean;
+};
 
 /** Files and the functions inside them. Rows show how many calls away they are from the selection. */
-export function SymbolTree({project, selected, onSelect, onDelete, busy}: Props) {
+export function SymbolTree({project, selected, currentFile, onSelect, onOpenFile, onDelete, busy}: Props) {
   const [query, setQuery] = useState('');
   const [closed, setClosed] = useState<Set<string>>(new Set());
   const input = useRef<HTMLInputElement>(null);
+  // A search typed for one project shouldn't hide the next project's files.
+  useEffect(() => { setQuery(''); setClosed(new Set()); }, [project?.id]);
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); input.current?.focus(); }
@@ -42,11 +47,13 @@ export function SymbolTree({project, selected, onSelect, onDelete, busy}: Props)
           const expanded = !!query || !closed.has(path);
           return (
             <div key={path} className="tree-group">
-              <button className="file-row" aria-expanded={expanded} title={path}
-                onClick={() => setClosed(prev => { const next = new Set(prev); if (next.has(path)) next.delete(path); else next.add(path); return next; })}>
-                {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                <span className="file-path">{path}</span>
-              </button>
+              <div className={'file-row' + (currentFile === path && !selected ? ' is-current' : '')}>
+                <button className="file-toggle" aria-expanded={expanded} aria-label={`${expanded ? 'Collapse' : 'Expand'} ${path}`}
+                  onClick={() => setClosed(prev => { const next = new Set(prev); if (next.has(path)) next.delete(path); else next.add(path); return next; })}>
+                  {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                </button>
+                <button className="file-open" title={`Open ${path}`} onClick={() => onOpenFile(path)}><span className="file-path">{path}</span></button>
+              </div>
               {expanded && symbols.map(s => {
                 return (
                   <button key={s.id} className={'symbol-row' + (selected === s.id ? ' is-selected' : '')} aria-current={selected === s.id ? 'true' : undefined}

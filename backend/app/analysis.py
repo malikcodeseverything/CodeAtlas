@@ -1,150 +1,212 @@
-"""Parse source without importing or executing uploaded code."""
+"""Conservative lexical call resolution; no imports or execution of uploaded code."""
 import ast
-import io
-import posixpath
-import zipfile
-from pathlib import PurePosixPath
+import builtins
+from collections import defaultdict, deque
+from .archive import read_archive  # public compatibility with earlier callers
+from .config import UploadLimits, IngestionLimitError
+from .file_graph import module_name, from_module, resolve_file_imports
 
-IGNORED = {'.git', '.venv', 'venv', 'node_modules', '__pycache__', 'site-packages'}
+ANALYSIS_VERSION = 3
+LIMITATIONS = ('Static call sites inside functions only. Dynamic dispatch, instance types, inheritance, '
+               'decorator behavior, monkey-patching, re-exports, module-level calls, and external libraries may be unresolved. '
+               'Missing edges do not prove safety; unresolved reasons describe why a target was not confirmed.')
 
-def read_archive(content: bytes) -> dict[str, str]:
-    if len(content) > 10_000_000:
-        raise ValueError('ZIP exceeds the 10 MB upload limit.')
-    try:
-        archive = zipfile.ZipFile(io.BytesIO(content))
-    except zipfile.BadZipFile as exc:
-        raise ValueError('Upload a valid ZIP archive.') from exc
-    files, total = {}, 0
-    with archive:
-        entries = archive.infolist()
-        if len(entries) > 5000:
-            raise ValueError('Archive contains too many entries (maximum 5,000).')
-        for entry in entries:
-            path = PurePosixPath(entry.filename)
-            if path.is_absolute() or '..' in path.parts or '\\' in entry.filename:
-                raise ValueError('Archive contains an unsafe path.')
-            if entry.is_dir() or any(p in IGNORED or p.startswith('.') for p in path.parts):
-                continue
-            if path.suffix != '.py':
-                continue
-            if entry.file_size > 300_000:
-                raise ValueError(f'{path} exceeds the 300 KB source-file limit.')
-            total += entry.file_size
-            if total > 5_000_000 or len(files) >= 300:
-                raise ValueError('Limit: 300 Python files and 5 MB of Python source.')
-            try:
-                files[str(path)] = archive.read(entry).decode('utf-8-sig')
-            except (UnicodeDecodeError, RuntimeError, zipfile.BadZipFile) as exc:
-                raise ValueError(f'Cannot read {path}; use unencrypted UTF-8 source.') from exc
-    if not files:
-        raise ValueError('No Python source files found in this ZIP.')
-    # Strip a common wrapping directory without changing module relationships.
-    while (all('/' in p for p in files) and len({p.split('/')[0] for p in files}) == 1
-           and next(iter(files)).split('/')[0] + '/__init__.py' not in files):
-        files = {p.split('/', 1)[1]: s for p, s in files.items()}
-    return files
 
-def analyze(files: dict[str, str]) -> dict:
-    symbols, edges, warnings, trees, imports = [], [], [], {}, {}
-    for path, source in sorted(files.items()):
-        try:
-            trees[path] = ast.parse(source)
-        except SyntaxError as exc:
-            warnings.append(f'{path}:{exc.lineno}: {exc.msg}')
-            continue
-        imports[path] = {}
-        module = path[:-3].replace('/', '.')
-        if module.endswith('.__init__'):
-            module = module[:-9]
-        for node in trees[path].body:
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    imports[path][alias.asname or alias.name.split('.')[0]] = alias.name if alias.asname else alias.name.split('.')[0]
-            elif isinstance(node, ast.ImportFrom):
-                base = node.module or ''
-                if node.level:
-                    package = module.split('.') if path.endswith('__init__.py') else module.split('.')[:-1]
-                    package = package[:len(package) - node.level + 1]
-                    base = '.'.join(package + ([base] if base else []))
-                for alias in node.names:
-                    imports[path][alias.asname or alias.name] = '.'.join(filter(None, [base, alias.name]))
-        def collect(body, parents):
-            for node in body:
-                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                    qual = '.'.join(parents + [node.name])
-                    symbols.append({'id': f'{path}::{qual}', 'name': node.name, 'qualified_name': qual,
-                        'module': module, 'file': path, 'line': node.lineno, 'end_line': node.end_lineno,
-                        'kind': 'class' if isinstance(node, ast.ClassDef) else 'function',
-                        'source': '\n'.join(source.splitlines()[node.lineno-1:node.end_lineno]), '_node': node})
-                    collect(node.body, parents + [node.name])
-        collect(trees[path].body, [])
-    by_full = {f"{s['module']}.{s['qualified_name']}": s['id'] for s in symbols}
-    by_local = {(s['file'], s['qualified_name']): s['id'] for s in symbols}
-    class_scopes = {(s['file'], s['qualified_name']) for s in symbols if s['kind'] == 'class'}
-    unresolved = []
-    class Calls(ast.NodeVisitor):
-        def __init__(self, owner, node):
-            self.owner = owner
+def analyze(files: dict[str, str], limits: UploadLimits | None = None) -> dict:
+    limits = limits or UploadLimits.from_env()
+    symbols, edges, warnings, unresolved = [], [], [], []
+    nodes, bindings, globals_by_scope, nonlocals_by_scope, kinds = {}, {}, {}, {}, {}
+    module_names, full, trees = {}, defaultdict(list), {}
+    source_lines = {path: source.splitlines() for path, source in files.items()}
+
+    def bind(scope, name, value):
+        bindings[scope].setdefault(name, []).append(value)
+
+    def import_target(path, node, alias):
+        if isinstance(node, ast.Import):
+            return alias.name if alias.asname else alias.name.split('.')[0]
+        base = from_module(path, node)
+        return None if base is None else '.'.join(filter(None, (base, alias.name)))
+
+    def scope_body(path, body, qualified='', node=None):
+        scope = (path, qualified)
+        bindings[scope] = {}
+        globals_by_scope[scope], nonlocals_by_scope[scope] = set(), set()
+        kinds[scope] = 'module' if node is None else 'class' if isinstance(node, ast.ClassDef) else 'function'
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             args = node.args
-            self.shadowed = {a.arg for a in args.posonlyargs + args.args + args.kwonlyargs}
-            if args.vararg: self.shadowed.add(args.vararg.arg)
-            if args.kwarg: self.shadowed.add(args.kwarg.arg)
-            # Avoid resolving variable calls to unrelated functions with the same name.
-            for statement in node.body:
-                for child in ast.walk(statement):
-                    if isinstance(child, ast.Name) and isinstance(child.ctx, ast.Store):
-                        self.shadowed.add(child.id)
+            for a in args.posonlyargs + args.args + args.kwonlyargs:
+                bind(scope, a.arg, ('parameter', a.arg))
+            for a in (args.vararg, args.kwarg):
+                if a: bind(scope, a.arg, ('parameter', a.arg))
+
+        class Bindings(ast.NodeVisitor):
+            def visit_FunctionDef(self, child): self.definition(child)
+            visit_AsyncFunctionDef = visit_FunctionDef
+            def visit_ClassDef(self, child): self.definition(child)
+            def definition(self, child):
+                qual = '.'.join(filter(None, (qualified, child.name)))
+                sid = f'{path}::{qual}'
+                bind(scope, child.name, ('symbol', sid))
+                if len(symbols) >= limits.max_symbols:
+                    raise IngestionLimitError(f'Project exceeds the {limits.max_symbols:,}-symbol analysis limit.')
+                symbol = {'id': sid, 'name': child.name, 'qualified_name': qual, 'module': module_names[path],
+                          'file': path, 'line': child.lineno, 'end_line': child.end_lineno,
+                          'kind': 'class' if isinstance(child, ast.ClassDef) else 'function',
+                          'source': '\n'.join(source_lines[path][child.lineno-1:child.end_lineno])}
+                symbols.append(symbol)
+                nodes[id(child)] = (symbol, child)
+                full[module_names[path] + '.' + qual].append(sid)
+                scope_body(path, child.body, qual, child)
+            def visit_Import(self, child):
+                for alias in child.names:
+                    bind(scope, alias.asname or alias.name.split('.')[0], ('import', import_target(path, child, alias)))
+            def visit_ImportFrom(self, child):
+                for alias in child.names:
+                    bind(scope, alias.asname or alias.name, ('import', import_target(path, child, alias)))
+            def visit_Name(self, child):
+                if isinstance(child.ctx, (ast.Store, ast.Del)): bind(scope, child.id, ('unknown', None))
+            def visit_ExceptHandler(self, child):
+                if child.name: bind(scope, child.name, ('unknown', None))
+                self.generic_visit(child)
+            def visit_MatchAs(self, child):
+                if child.name: bind(scope, child.name, ('unknown', None))
+                self.generic_visit(child)
+            visit_MatchStar = visit_MatchAs
+            def visit_MatchMapping(self, child):
+                if child.rest: bind(scope, child.rest, ('unknown', None))
+                self.generic_visit(child)
+            def visit_Global(self, child): globals_by_scope[scope].update(child.names)
+            def visit_Nonlocal(self, child): nonlocals_by_scope[scope].update(child.names)
+            def visit_Lambda(self, child): pass
+            def visit_ListComp(self, child):
+                # Comprehension target names do not shadow the enclosing function.
+                for part in ast.walk(child):
+                    if isinstance(part, ast.NamedExpr): self.visit(part.target)
+            visit_SetComp = visit_ListComp
+            visit_DictComp = visit_ListComp
+            visit_GeneratorExp = visit_ListComp
+        collector = Bindings()
+        for child in body: collector.visit(child)
+
+    for path, source in sorted(files.items()):
+        try: tree = ast.parse(source)
+        except (SyntaxError, ValueError, RecursionError) as exc:
+            warnings.append(f'{path}:{getattr(exc, "lineno", 0)}: {getattr(exc, "msg", str(exc))}')
+            continue
+        module_names[path] = module_name(path)
+        trees[path] = tree
+        scope_body(path, tree.body)
+
+    by_id = defaultdict(list)
+    for symbol in symbols: by_id[symbol['id']].append(symbol)
+
+    def unique(values):
+        values = set(values)
+        return next(iter(values)) if len(values) == 1 else ('ambiguous', None)
+
+    def lookup(path, qualified, name):
+        parts = qualified.split('.') if qualified else []
+        for depth in range(len(parts), -1, -1):
+            scope = (path, '.'.join(parts[:depth]))
+            if depth and kinds.get(scope) == 'class': continue
+            if name in nonlocals_by_scope.get(scope, set()): return ('unknown', None)
+            values = bindings.get(scope, {}).get(name)
+            if name in globals_by_scope.get(scope, set()):
+                # A rebinding global is not a stable reference to the original definition.
+                if values: return ('unknown', None)
+                return unique(bindings[(path, '')].get(name, [('unknown', None)]))
+            if values: return unique(values)
+        return ('builtin', None) if hasattr(builtins, name) else ('unknown', None)
+
+    class Calls(ast.NodeVisitor):
+        def __init__(self, symbol, node):
+            self.owner, self.node = symbol, node
+            self.comprehension_bindings = set()
         def visit_FunctionDef(self, node): pass
         visit_AsyncFunctionDef = visit_FunctionDef
         def visit_ClassDef(self, node): pass
+        def visit_Lambda(self, node): pass
+        def visit_ListComp(self, node):
+            saved = self.comprehension_bindings.copy()
+            for generator in node.generators:
+                self.visit(generator.iter)
+                self.comprehension_bindings.update(n.id for n in ast.walk(generator.target) if isinstance(n, ast.Name))
+                for condition in generator.ifs: self.visit(condition)
+            if isinstance(node, ast.DictComp): self.visit(node.key); self.visit(node.value)
+            else: self.visit(node.elt)
+            self.comprehension_bindings = saved
+        visit_SetComp = visit_ListComp
+        visit_DictComp = visit_ListComp
+        visit_GeneratorExp = visit_ListComp
         def visit_Call(self, node):
             owner = self.owner
-            try: name = ast.unparse(node.func)
-            except Exception: name = '?'
-            target = None
-            parts = name.split('.')
-            scope = owner['qualified_name'].split('.')[:-1]
-            shadowed = parts[0] in self.shadowed
-            if len(parts) == 1 and not shadowed:
-                for depth in range(len(scope) + 1, -1, -1):
-                    prefix = owner['qualified_name'].split('.')[:depth]
-                    if (owner['file'], '.'.join(prefix)) in class_scopes: continue
-                    target = by_local.get((owner['file'], '.'.join(prefix + parts)))
-                    if target: break
-            elif parts[0] in ('self', 'cls') and scope:
-                target = by_local.get((owner['file'], '.'.join(scope + parts[1:])))
-            if not target and not shadowed:
-                imported = imports[owner['file']].get(parts[0])
-                if imported:
-                    target = by_full.get('.'.join([imported] + parts[1:]))
-            if target:
-                edges.append({'source': owner['id'], 'target': target, 'line': node.lineno})
-            else:
-                unresolved.append({'source': owner['id'], 'expression': name, 'line': node.lineno})
+            target, resolution, reason = None, None, 'unresolved_name'
+            expression = ast.unparse(node.func)
+            base = node.func
+            attrs = []
+            while isinstance(base, ast.Attribute): attrs.insert(0, base.attr); base = base.value
+            if isinstance(base, ast.Name):
+                binding, value = (('unknown', None) if base.id in self.comprehension_bindings else lookup(owner['file'], owner['qualified_name'], base.id))
+                if binding == 'import':
+                    target_name = '.'.join([value] + attrs) if value else ''
+                    candidates = full.get(target_name, [])
+                    pieces = target_name.split('.')
+                    for end in range(1, len(pieces)):
+                        prefix = full.get('.'.join(pieces[:end]), [])
+                        if prefix and (len(prefix) != 1 or by_id[prefix[0]][0]['kind'] != 'class'):
+                            candidates = []
+                            break
+                    if len(candidates) == 1: target, resolution = candidates[0], 'import'
+                    else: reason = 'ambiguous_target' if candidates else 'external_or_unresolved_import'
+                elif binding == 'symbol':
+                    sid = value + ('.' + '.'.join(attrs) if attrs else '')
+                    if len(by_id[sid]) == 1 and (not attrs or (len(by_id[value]) == 1 and by_id[value][0]['kind'] == 'class')): target, resolution = sid, 'lexical'
+                    else: reason = 'ambiguous_target' if by_id[sid] else 'dynamic_attribute'
+                elif binding == 'parameter' and attrs:
+                    parent = owner['qualified_name'].rsplit('.', 1)[0] if '.' in owner['qualified_name'] else ''
+                    args = self.node.args.posonlyargs + self.node.args.args
+                    static = any(isinstance(d, ast.Name) and d.id == 'staticmethod' for d in self.node.decorator_list)
+                    if (kinds.get((owner['file'], parent)) == 'class' and args and args[0].arg == base.id and not static):
+                        sid = f"{owner['file']}::{parent}." + '.'.join(attrs)
+                        if len(by_id[sid]) == 1: target, resolution = sid, 'class_method'
+                    reason = 'dynamic_attribute'
+                else:
+                    reason = 'builtin' if binding == 'builtin' else 'ambiguous_binding' if binding == 'ambiguous' else 'dynamic_attribute' if attrs else 'unresolved_name'
+            else: reason = 'dynamic_callable'
+            if target: edges.append({'source': owner['id'], 'target': target, 'line': node.lineno, 'resolution': resolution})
+            else: unresolved.append({'source': owner['id'], 'expression': expression, 'line': node.lineno, 'reason': reason})
             self.generic_visit(node)
-    for symbol in symbols:
-        node = symbol.pop('_node')
+
+    for symbol, node in nodes.values():
         if symbol['kind'] == 'function':
             visitor = Calls(symbol, node)
             for statement in node.body: visitor.visit(statement)
+    # Duplicate definitions cannot be represented as distinct graph nodes; keep neither as a confirmed target.
+    duplicates = {sid for sid, definitions in by_id.items() if len(definitions) > 1}
+    if duplicates:
+        warnings.append(f'{len(duplicates)} duplicated qualified symbol names; ambiguous call targets remain unresolved.')
+        symbols = list({s['id']: s for s in symbols}.values())
+        edges = [edge for edge in edges if edge['source'] not in duplicates]
+    imports, unresolved_imports = resolve_file_imports(files, trees)
     return {'symbols': symbols, 'edges': edges, 'warnings': warnings, 'unresolved': unresolved,
-            'files': files, 'limitations': 'Static calls only. Dynamic dispatch, instance types, decorators, inheritance, re-exports, and external libraries may be unresolved. Missing edges do not prove safety.'}
+            'file_imports': imports, 'unresolved_imports': unresolved_imports,
+            'files': files, 'limitations': LIMITATIONS, 'analysis_version': ANALYSIS_VERSION}
+
 
 def impact(project: dict, symbol_id: str) -> dict:
     symbols = {s['id']: s for s in project['symbols']}
     if symbol_id not in symbols: raise ValueError('Unknown component.')
-    seen, frontier = {symbol_id}, [symbol_id]
-    affected = []
-    depth = 0
-    while frontier:
-        depth += 1
-        nxt = []
-        for edge in project['edges']:
-            if edge['target'] in frontier and edge['source'] not in seen:
-                seen.add(edge['source']); nxt.append(edge['source'])
-                affected.append({**symbols[edge['source']], 'distance': depth})
-        frontier = nxt
-    return {'component': symbols[symbol_id], 'affected': affected,
-            'calls': [symbols[e['target']] for e in project['edges'] if e['source'] == symbol_id],
-            'unresolved': [u for u in project['unresolved'] if u['source'] in seen],
-            'limitations': project['limitations']}
+    reverse, outgoing = defaultdict(list), []
+    for edge in project['edges']:
+        reverse[edge['target']].append(edge['source'])
+        if edge['source'] == symbol_id and edge['target'] not in outgoing: outgoing.append(edge['target'])
+    seen, queue, affected = {symbol_id}, deque([(symbol_id, 0)]), []
+    while queue:
+        target, depth = queue.popleft()
+        for caller in reverse[target]:
+            if caller in seen: continue
+            seen.add(caller); queue.append((caller, depth + 1))
+            affected.append({**symbols[caller], 'distance': depth + 1})
+    return {'component': symbols[symbol_id], 'affected': affected, 'calls': [symbols[sid] for sid in outgoing],
+            'unresolved': [u for u in project['unresolved'] if u['source'] in seen], 'limitations': project['limitations']}

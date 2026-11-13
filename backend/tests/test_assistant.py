@@ -13,7 +13,7 @@ def test_rag_persists_vectors_and_ranks_chunks(tmp_path,monkeypatch,project):
     monkeypatch.setattr(storage,'DB',tmp_path/'rag.db')
     class Encoder:
         calls=[]
-        def encode(self,texts,normalize_embeddings):
+        def encode(self,texts,normalize_embeddings,**kwargs):
             self.calls.append(texts)
             return np.array([[1.,0.] if t == 'pricing' or t.startswith('pricing.py') else [0.,1.] for t in texts])
     encoder=Encoder()

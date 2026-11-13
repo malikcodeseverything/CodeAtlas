@@ -1,0 +1,22 @@
+[
+  {
+    "check": "Active upload limits shown by API-backed UI",
+    "passed": true,
+    "details": "50 MB ZIP, 20 MB Python source, 1,000 files."
+  },
+  {
+    "check": "Large repository ingestion and bounded graph",
+    "passed": true,
+    "details": "Browser upload accepted 501 files and displayed 1,000 symbols; graph drew 180 components and disclosed 321 omitted connections."
+  },
+  {
+    "check": "Lazy source preview",
+    "passed": true,
+    "details": "A 422-line function rendered zero code lines while collapsed, 200 on expansion, and 400 after Show next 200 lines."
+  },
+  {
+    "check": "Live alias analysis matches graph and saved report",
+    "passed": true,
+    "details": "Real Gemini report retrieved two passages, invoked inspect_component, and cited the local import and call at app.py:2–3; graph shows authenticate → validate. No browser console errors recorded."
+  }
+]

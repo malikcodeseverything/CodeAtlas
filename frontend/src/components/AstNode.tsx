@@ -23,7 +23,7 @@ export const AstNode = memo(function AstNode({data}: NodeProps<MapFlowNode>) {
       <Handle type="target" position={Position.Bottom} id="bt" isConnectable={false} />
       <Handle type="target" position={Position.Top} id="t" isConnectable={false} />
       <Handle type="source" position={Position.Top} id="ts" isConnectable={false} />
-      <div className={`map-node role-${data.role}${data.test ? ' is-test' : ''}`}>
+      <div className={`map-node role-${data.role}${data.test ? ' is-test' : ''}${data.kind === 'directory' ? ' is-folder' : ''}`}>
         <div className="map-node-name">
           {data.test && <span className="node-tag">test</span>}
           {data.kind === 'class' && <span className="node-tag">class</span>}

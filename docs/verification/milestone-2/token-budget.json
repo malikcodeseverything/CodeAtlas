@@ -1,0 +1,9 @@
+{
+  "embedding_model": "sentence-transformers/all-MiniLM-L6-v2",
+  "max_seq_length": 256,
+  "pre_token_chunks": 8,
+  "token_sized_chunks": 16,
+  "largest_encoded_chunk_tokens": 256,
+  "all_fit": true,
+  "note": "Actual tokenizer check on synthetic generated Python with a long single line."
+}

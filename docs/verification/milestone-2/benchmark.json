@@ -1,0 +1,441 @@
+{
+  "baseline_commit": "31a60c1",
+  "dataset": "Synthetic development cases, not a held-out public benchmark; definition-line retrieval labels are manually specified.",
+  "embedding_model": "sentence-transformers/all-MiniLM-L6-v2",
+  "analysis_before": {
+    "true_positive": 3,
+    "false_positive": 3,
+    "false_negative": 4,
+    "precision": 0.5,
+    "recall": 0.4286,
+    "cases": [
+      {
+        "case": "cross module alias",
+        "correct": false,
+        "false_positive": [],
+        "missed": [
+          [
+            "app.py::main",
+            "lib.py::run"
+          ]
+        ]
+      },
+      {
+        "case": "nested assignments are local",
+        "correct": false,
+        "false_positive": [],
+        "missed": [
+          [
+            "app.py::main",
+            "lib.py::run"
+          ]
+        ]
+      },
+      {
+        "case": "source layout",
+        "correct": false,
+        "false_positive": [],
+        "missed": [
+          [
+            "src/pkg/app.py::main",
+            "src/pkg/lib.py::run"
+          ]
+        ]
+      },
+      {
+        "case": "reassigned instance receiver",
+        "correct": false,
+        "false_positive": [
+          [
+            "a.py::A.main",
+            "a.py::A.run"
+          ]
+        ],
+        "missed": []
+      },
+      {
+        "case": "comprehension binding",
+        "correct": false,
+        "false_positive": [],
+        "missed": [
+          [
+            "a.py::main",
+            "a.py::run"
+          ]
+        ]
+      },
+      {
+        "case": "exception binding",
+        "correct": false,
+        "false_positive": [
+          [
+            "a.py::main",
+            "a.py::run"
+          ]
+        ],
+        "missed": []
+      },
+      {
+        "case": "duplicate definitions",
+        "correct": false,
+        "false_positive": [
+          [
+            "a.py::main",
+            "a.py::run"
+          ]
+        ],
+        "missed": []
+      },
+      {
+        "case": "relative import",
+        "correct": true,
+        "false_positive": [],
+        "missed": []
+      },
+      {
+        "case": "cycle",
+        "correct": true,
+        "false_positive": [],
+        "missed": []
+      },
+      {
+        "case": "dynamic instance",
+        "correct": true,
+        "false_positive": [],
+        "missed": []
+      }
+    ]
+  },
+  "analysis_after": {
+    "true_positive": 7,
+    "false_positive": 0,
+    "false_negative": 0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "cases": [
+      {
+        "case": "cross module alias",
+        "correct": true,
+        "false_positive": [],
+        "missed": []
+      },
+      {
+        "case": "nested assignments are local",
+        "correct": true,
+        "false_positive": [],
+        "missed": []
+      },
+      {
+        "case": "source layout",
+        "correct": true,
+        "false_positive": [],
+        "missed": []
+      },
+      {
+        "case": "reassigned instance receiver",
+        "correct": true,
+        "false_positive": [],
+        "missed": []
+      },
+      {
+        "case": "comprehension binding",
+        "correct": true,
+        "false_positive": [],
+        "missed": []
+      },
+      {
+        "case": "exception binding",
+        "correct": true,
+        "false_positive": [],
+        "missed": []
+      },
+      {
+        "case": "duplicate definitions",
+        "correct": true,
+        "false_positive": [],
+        "missed": []
+      },
+      {
+        "case": "relative import",
+        "correct": true,
+        "false_positive": [],
+        "missed": []
+      },
+      {
+        "case": "cycle",
+        "correct": true,
+        "false_positive": [],
+        "missed": []
+      },
+      {
+        "case": "dynamic instance",
+        "correct": true,
+        "false_positive": [],
+        "missed": []
+      }
+    ]
+  },
+  "retrieval_before": {
+    "chunk_count": 10,
+    "hit_at_1": 0.8333,
+    "hit_at_3": 1.0,
+    "mrr_at_10": 0.9167,
+    "queries": [
+      {
+        "query": "Explain verify_jwt_token and show its definition.",
+        "file": "auth.py",
+        "symbol": "verify_jwt_token",
+        "kind": "identifier",
+        "definition_line": 37,
+        "rank_at_10": 1,
+        "hit_at_1": true,
+        "hit_at_3": true
+      },
+      {
+        "query": "Where is signed token verification implemented?",
+        "file": "auth.py",
+        "symbol": "verify_jwt_token",
+        "kind": "semantic",
+        "definition_line": 37,
+        "rank_at_10": 2,
+        "hit_at_1": false,
+        "hit_at_3": true
+      },
+      {
+        "query": "Explain authenticate_user and show its definition.",
+        "file": "auth.py",
+        "symbol": "authenticate_user",
+        "kind": "identifier",
+        "definition_line": 77,
+        "rank_at_10": 1,
+        "hit_at_1": true,
+        "hit_at_3": true
+      },
+      {
+        "query": "Where does the service authenticate a user from claims?",
+        "file": "auth.py",
+        "symbol": "authenticate_user",
+        "kind": "semantic",
+        "definition_line": 77,
+        "rank_at_10": 1,
+        "hit_at_1": true,
+        "hit_at_3": true
+      },
+      {
+        "query": "Explain calculate_total and show its definition.",
+        "file": "billing.py",
+        "symbol": "calculate_total",
+        "kind": "identifier",
+        "definition_line": 37,
+        "rank_at_10": 1,
+        "hit_at_1": true,
+        "hit_at_3": true
+      },
+      {
+        "query": "Which function calculates the invoice amount from line items?",
+        "file": "billing.py",
+        "symbol": "calculate_total",
+        "kind": "semantic",
+        "definition_line": 37,
+        "rank_at_10": 2,
+        "hit_at_1": false,
+        "hit_at_3": true
+      },
+      {
+        "query": "Explain apply_discount and show its definition.",
+        "file": "billing.py",
+        "symbol": "apply_discount",
+        "kind": "identifier",
+        "definition_line": 77,
+        "rank_at_10": 1,
+        "hit_at_1": true,
+        "hit_at_3": true
+      },
+      {
+        "query": "Where is the promotional reduction applied to a subtotal?",
+        "file": "billing.py",
+        "symbol": "apply_discount",
+        "kind": "semantic",
+        "definition_line": 77,
+        "rank_at_10": 1,
+        "hit_at_1": true,
+        "hit_at_3": true
+      },
+      {
+        "query": "Explain send_receipt and show its definition.",
+        "file": "notifications.py",
+        "symbol": "send_receipt",
+        "kind": "identifier",
+        "definition_line": 37,
+        "rank_at_10": 1,
+        "hit_at_1": true,
+        "hit_at_3": true
+      },
+      {
+        "query": "Which function emails the purchase receipt to a customer?",
+        "file": "notifications.py",
+        "symbol": "send_receipt",
+        "kind": "semantic",
+        "definition_line": 37,
+        "rank_at_10": 1,
+        "hit_at_1": true,
+        "hit_at_3": true
+      },
+      {
+        "query": "Explain health_check and show its definition.",
+        "file": "health.py",
+        "symbol": "health_check",
+        "kind": "identifier",
+        "definition_line": 37,
+        "rank_at_10": 1,
+        "hit_at_1": true,
+        "hit_at_3": true
+      },
+      {
+        "query": "Where is application liveness reported?",
+        "file": "health.py",
+        "symbol": "health_check",
+        "kind": "semantic",
+        "definition_line": 37,
+        "rank_at_10": 1,
+        "hit_at_1": true,
+        "hit_at_3": true
+      }
+    ]
+  },
+  "retrieval_after": {
+    "chunk_count": 30,
+    "hit_at_1": 1.0,
+    "hit_at_3": 1.0,
+    "mrr_at_10": 1.0,
+    "queries": [
+      {
+        "query": "Explain verify_jwt_token and show its definition.",
+        "file": "auth.py",
+        "symbol": "verify_jwt_token",
+        "kind": "identifier",
+        "definition_line": 37,
+        "rank_at_10": 1,
+        "hit_at_1": true,
+        "hit_at_3": true
+      },
+      {
+        "query": "Where is signed token verification implemented?",
+        "file": "auth.py",
+        "symbol": "verify_jwt_token",
+        "kind": "semantic",
+        "definition_line": 37,
+        "rank_at_10": 1,
+        "hit_at_1": true,
+        "hit_at_3": true
+      },
+      {
+        "query": "Explain authenticate_user and show its definition.",
+        "file": "auth.py",
+        "symbol": "authenticate_user",
+        "kind": "identifier",
+        "definition_line": 77,
+        "rank_at_10": 1,
+        "hit_at_1": true,
+        "hit_at_3": true
+      },
+      {
+        "query": "Where does the service authenticate a user from claims?",
+        "file": "auth.py",
+        "symbol": "authenticate_user",
+        "kind": "semantic",
+        "definition_line": 77,
+        "rank_at_10": 1,
+        "hit_at_1": true,
+        "hit_at_3": true
+      },
+      {
+        "query": "Explain calculate_total and show its definition.",
+        "file": "billing.py",
+        "symbol": "calculate_total",
+        "kind": "identifier",
+        "definition_line": 37,
+        "rank_at_10": 1,
+        "hit_at_1": true,
+        "hit_at_3": true
+      },
+      {
+        "query": "Which function calculates the invoice amount from line items?",
+        "file": "billing.py",
+        "symbol": "calculate_total",
+        "kind": "semantic",
+        "definition_line": 37,
+        "rank_at_10": 1,
+        "hit_at_1": true,
+        "hit_at_3": true
+      },
+      {
+        "query": "Explain apply_discount and show its definition.",
+        "file": "billing.py",
+        "symbol": "apply_discount",
+        "kind": "identifier",
+        "definition_line": 77,
+        "rank_at_10": 1,
+        "hit_at_1": true,
+        "hit_at_3": true
+      },
+      {
+        "query": "Where is the promotional reduction applied to a subtotal?",
+        "file": "billing.py",
+        "symbol": "apply_discount",
+        "kind": "semantic",
+        "definition_line": 77,
+        "rank_at_10": 1,
+        "hit_at_1": true,
+        "hit_at_3": true
+      },
+      {
+        "query": "Explain send_receipt and show its definition.",
+        "file": "notifications.py",
+        "symbol": "send_receipt",
+        "kind": "identifier",
+        "definition_line": 37,
+        "rank_at_10": 1,
+        "hit_at_1": true,
+        "hit_at_3": true
+      },
+      {
+        "query": "Which function emails the purchase receipt to a customer?",
+        "file": "notifications.py",
+        "symbol": "send_receipt",
+        "kind": "semantic",
+        "definition_line": 37,
+        "rank_at_10": 1,
+        "hit_at_1": true,
+        "hit_at_3": true
+      },
+      {
+        "query": "Explain health_check and show its definition.",
+        "file": "health.py",
+        "symbol": "health_check",
+        "kind": "identifier",
+        "definition_line": 37,
+        "rank_at_10": 1,
+        "hit_at_1": true,
+        "hit_at_3": true
+      },
+      {
+        "query": "Where is application liveness reported?",
+        "file": "health.py",
+        "symbol": "health_check",
+        "kind": "semantic",
+        "definition_line": 37,
+        "rank_at_10": 1,
+        "hit_at_1": true,
+        "hit_at_3": true
+      }
+    ]
+  },
+  "elapsed_seconds": 7.69,
+  "source_files": {
+    "auth.py": "def normalize_metric_1(values):\n    \"\"\"Normalize monitoring counters for a telemetry dashboard.\"\"\"\n    total = sum(values)\n    count = len(values)\n    average = total / max(1, count)\n    rounded = round(average, 2)\n    result = {\"average\": rounded, \"count\": count}\n    return result\n\ndef normalize_metric_2(values):\n    \"\"\"Normalize monitoring counters for a telemetry dashboard.\"\"\"\n    total = sum(values)\n    count = len(values)\n    average = total / max(1, count)\n    rounded = round(average, 2)\n    result = {\"average\": rounded, \"count\": count}\n    return result\n\ndef normalize_metric_3(values):\n    \"\"\"Normalize monitoring counters for a telemetry dashboard.\"\"\"\n    total = sum(values)\n    count = len(values)\n    average = total / max(1, count)\n    rounded = round(average, 2)\n    result = {\"average\": rounded, \"count\": count}\n    return result\n\ndef normalize_metric_4(values):\n    \"\"\"Normalize monitoring counters for a telemetry dashboard.\"\"\"\n    total = sum(values)\n    count = len(values)\n    average = total / max(1, count)\n    rounded = round(average, 2)\n    result = {\"average\": rounded, \"count\": count}\n    return result\n\ndef verify_jwt_token(token):\n    \"\"\"Decode a signed JSON web token and extract its subject and authorization scopes.\"\"\"\n    return {\"user_id\": token, \"scopes\": []}\n\ndef normalize_metric_5(values):\n    \"\"\"Normalize monitoring counters for a telemetry dashboard.\"\"\"\n    total = sum(values)\n    count = len(values)\n    average = total / max(1, count)\n    rounded = round(average, 2)\n    result = {\"average\": rounded, \"count\": count}\n    return result\n\ndef normalize_metric_6(values):\n    \"\"\"Normalize monitoring counters for a telemetry dashboard.\"\"\"\n    total = sum(values)\n    count = len(values)\n    average = total / max(1, count)\n    rounded = round(average, 2)\n    result = {\"average\": rounded, \"count\": count}\n    return result\n\ndef normalize_metric_7(values):\n    \"\"\"Normalize monitoring counters for a telemetry dashboard.\"\"\"\n    total = sum(values)\n    count = len(values)\n    average = total / max(1, count)\n    rounded = round(average, 2)\n    result = {\"average\": rounded, \"count\": count}\n    return result\n\ndef normalize_metric_8(values):\n    \"\"\"Normalize monitoring counters for a telemetry dashboard.\"\"\"\n    total = sum(values)\n    count = len(values)\n    average = total / max(1, count)\n    rounded = round(average, 2)\n    result = {\"average\": rounded, \"count\": count}\n    return result\n\ndef authenticate_user(token):\n    \"\"\"Authenticate a user from verified token claims and reject missing identifiers.\"\"\"\n    return {\"id\": token}\n\n",
+    "billing.py": "def normalize_metric_9(values):\n    \"\"\"Normalize monitoring counters for a telemetry dashboard.\"\"\"\n    total = sum(values)\n    count = len(values)\n    average = total / max(1, count)\n    rounded = round(average, 2)\n    result = {\"average\": rounded, \"count\": count}\n    return result\n\ndef normalize_metric_10(values):\n    \"\"\"Normalize monitoring counters for a telemetry dashboard.\"\"\"\n    total = sum(values)\n    count = len(values)\n    average = total / max(1, count)\n    rounded = round(average, 2)\n    result = {\"average\": rounded, \"count\": count}\n    return result\n\ndef normalize_metric_11(values):\n    \"\"\"Normalize monitoring counters for a telemetry dashboard.\"\"\"\n    total = sum(values)\n    count = len(values)\n    average = total / max(1, count)\n    rounded = round(average, 2)\n    result = {\"average\": rounded, \"count\": count}\n    return result\n\ndef normalize_metric_12(values):\n    \"\"\"Normalize monitoring counters for a telemetry dashboard.\"\"\"\n    total = sum(values)\n    count = len(values)\n    average = total / max(1, count)\n    rounded = round(average, 2)\n    result = {\"average\": rounded, \"count\": count}\n    return result\n\ndef calculate_total(items):\n    \"\"\"Compute invoice subtotal from item prices and quantities before checkout.\"\"\"\n    return sum(price * quantity for price, quantity in items)\n\ndef normalize_metric_13(values):\n    \"\"\"Normalize monitoring counters for a telemetry dashboard.\"\"\"\n    total = sum(values)\n    count = len(values)\n    average = total / max(1, count)\n    rounded = round(average, 2)\n    result = {\"average\": rounded, \"count\": count}\n    return result\n\ndef normalize_metric_14(values):\n    \"\"\"Normalize monitoring counters for a telemetry dashboard.\"\"\"\n    total = sum(values)\n    count = len(values)\n    average = total / max(1, count)\n    rounded = round(average, 2)\n    result = {\"average\": rounded, \"count\": count}\n    return result\n\ndef normalize_metric_15(values):\n    \"\"\"Normalize monitoring counters for a telemetry dashboard.\"\"\"\n    total = sum(values)\n    count = len(values)\n    average = total / max(1, count)\n    rounded = round(average, 2)\n    result = {\"average\": rounded, \"count\": count}\n    return result\n\ndef normalize_metric_16(values):\n    \"\"\"Normalize monitoring counters for a telemetry dashboard.\"\"\"\n    total = sum(values)\n    count = len(values)\n    average = total / max(1, count)\n    rounded = round(average, 2)\n    result = {\"average\": rounded, \"count\": count}\n    return result\n\ndef apply_discount(subtotal, discount):\n    \"\"\"Apply a promotional discount fraction to the purchase subtotal.\"\"\"\n    return subtotal * (1 - discount)\n\n",
+    "notifications.py": "def normalize_metric_17(values):\n    \"\"\"Normalize monitoring counters for a telemetry dashboard.\"\"\"\n    total = sum(values)\n    count = len(values)\n    average = total / max(1, count)\n    rounded = round(average, 2)\n    result = {\"average\": rounded, \"count\": count}\n    return result\n\ndef normalize_metric_18(values):\n    \"\"\"Normalize monitoring counters for a telemetry dashboard.\"\"\"\n    total = sum(values)\n    count = len(values)\n    average = total / max(1, count)\n    rounded = round(average, 2)\n    result = {\"average\": rounded, \"count\": count}\n    return result\n\ndef normalize_metric_19(values):\n    \"\"\"Normalize monitoring counters for a telemetry dashboard.\"\"\"\n    total = sum(values)\n    count = len(values)\n    average = total / max(1, count)\n    rounded = round(average, 2)\n    result = {\"average\": rounded, \"count\": count}\n    return result\n\ndef normalize_metric_20(values):\n    \"\"\"Normalize monitoring counters for a telemetry dashboard.\"\"\"\n    total = sum(values)\n    count = len(values)\n    average = total / max(1, count)\n    rounded = round(average, 2)\n    result = {\"average\": rounded, \"count\": count}\n    return result\n\ndef send_receipt(address, receipt, email_client):\n    \"\"\"Send a purchase confirmation receipt to the customer email address.\"\"\"\n    return email_client.send(address, receipt)\n\n",
+    "health.py": "def normalize_metric_21(values):\n    \"\"\"Normalize monitoring counters for a telemetry dashboard.\"\"\"\n    total = sum(values)\n    count = len(values)\n    average = total / max(1, count)\n    rounded = round(average, 2)\n    result = {\"average\": rounded, \"count\": count}\n    return result\n\ndef normalize_metric_22(values):\n    \"\"\"Normalize monitoring counters for a telemetry dashboard.\"\"\"\n    total = sum(values)\n    count = len(values)\n    average = total / max(1, count)\n    rounded = round(average, 2)\n    result = {\"average\": rounded, \"count\": count}\n    return result\n\ndef normalize_metric_23(values):\n    \"\"\"Normalize monitoring counters for a telemetry dashboard.\"\"\"\n    total = sum(values)\n    count = len(values)\n    average = total / max(1, count)\n    rounded = round(average, 2)\n    result = {\"average\": rounded, \"count\": count}\n    return result\n\ndef normalize_metric_24(values):\n    \"\"\"Normalize monitoring counters for a telemetry dashboard.\"\"\"\n    total = sum(values)\n    count = len(values)\n    average = total / max(1, count)\n    rounded = round(average, 2)\n    result = {\"average\": rounded, \"count\": count}\n    return result\n\ndef health_check():\n    \"\"\"Report whether the application is alive and responsive to a health probe.\"\"\"\n    return {\"status\": \"ok\"}\n\n"
+  }
+}

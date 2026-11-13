@@ -114,3 +114,15 @@ describe('edge cases', () => {
     assert.equal(layout.nodes.length, 1);
   });
 });
+
+
+describe('large graph bounds', () => {
+  it('bounds high-fanout callees as well as callers', () => {
+    const many = Array.from({length: 400}, (_, i) => sym('many.py', 'helper_' + i, i + 2));
+    const root = sym('many.py', 'root', 1);
+    const p = {...project, symbols: [root, ...many], edges: many.map(s => ({source: root.id, target: s.id, line: 1}))};
+    const layout = layoutImpact(p, root.id, relations(p, root.id, 'transitive'));
+    assert.equal(layout.nodes.length, 180);
+    assert.equal(layout.hidden, 221);
+  });
+});

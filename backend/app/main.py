@@ -3,14 +3,18 @@ import os
 import threading
 import uuid
 import zipfile
+from typing import Literal
 from pathlib import Path
 from dotenv import load_dotenv
-from fastapi import FastAPI, UploadFile, HTTPException
+from fastapi import FastAPI, UploadFile, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from . import storage
 from .provider_errors import provider_failure
-from .analysis import read_archive, analyze, impact
+from .analysis import read_archive, analyze, impact, ANALYSIS_VERSION
+from . import file_graph
+from .config import UploadLimits, IngestionLimitError
+from starlette.concurrency import run_in_threadpool
 
 ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(ROOT/'.env')
@@ -33,10 +37,18 @@ class Question(BaseModel):
 def project_or_404(pid):
     project = storage.get('project',pid)
     if not project: raise HTTPException(404,'Project not found.')
+    if project.get('analysis_version') != ANALYSIS_VERSION:
+        try: project = {**project, **analyze(project['files'])}
+        except IngestionLimitError as exc: raise HTTPException(413,str(exc)) from None
+        storage.save('project',pid,project)
     return project
 
 def add_project(name, content):
-    try: project = analyze(read_archive(content))
+    try:
+        limits = UploadLimits.from_env()
+        project = analyze(read_archive(content, limits, name), limits)
+        project['path_version'] = 2
+    except IngestionLimitError as exc: raise HTTPException(413,str(exc))
     except ValueError as exc: raise HTTPException(400,str(exc))
     project['name'] = name
     pid = uuid.uuid4().hex
@@ -46,7 +58,8 @@ def add_project(name, content):
 @app.get('/api/health')
 def health():
     return {'status':'ok','gemini_configured':bool(os.getenv('GOOGLE_API_KEY')),
-            'model':os.getenv('GEMINI_MODEL','gemini-3.5-flash-lite')}
+            'model':os.getenv('GEMINI_MODEL','gemini-3.5-flash-lite'),
+            'upload_limits':UploadLimits.from_env().public()}
 
 @app.get('/api/profile')
 def profile(): return storage.get('profile','default') or Profile().model_dump()
@@ -58,13 +71,16 @@ def save_profile(value: Profile):
 
 @app.get('/api/projects')
 def projects():
-    return [{'id':pid,'name':p['name'],'files':len(p['files']),'symbols':len(p['symbols'])}
-            for pid,p in storage.listing('project')]
+    return storage.project_summaries()
 
 @app.post('/api/projects')
 async def upload(file: UploadFile):
-    content = await file.read(10_000_001)
-    return add_project(file.filename or 'Uploaded project',content)
+    limits = UploadLimits.from_env()
+    try:
+        content = await file.read(limits.max_zip_bytes + 1)
+    finally:
+        await file.close()
+    return await run_in_threadpool(add_project, file.filename or 'Uploaded project', content)
 
 @app.post('/api/demo')
 def demo():
@@ -79,13 +95,49 @@ def project(pid: str): return {'id':pid,**project_or_404(pid)}
 
 @app.delete('/api/projects/{pid}')
 def delete(pid: str):
-    project_or_404(pid); storage.delete_project(pid)
+    if not storage.get('project',pid): raise HTTPException(404,'Project not found.')
+    storage.delete_project(pid)
     return {'deleted':True}
 
 @app.get('/api/projects/{pid}/impact')
 def component_impact(pid: str, component: str):
     try: return impact(project_or_404(pid),component)
     except ValueError as exc: raise HTTPException(404,str(exc))
+
+Relation = Literal['all', 'imports', 'calls']
+
+
+@app.get('/api/projects/{pid}/map')
+def project_map(pid: str, directory: str = '', level: Literal['directories', 'files'] = 'directories',
+                relation: Relation = 'all', limit: int = Query(150, ge=1, le=200), offset: int = Query(0, ge=0),
+                edge_limit: int = Query(500, ge=1, le=1000), edge_offset: int = Query(0, ge=0)):
+    project = project_or_404(pid)
+    try: return file_graph.project_map(project, directory, level, relation, limit, offset, edge_limit, edge_offset)
+    except ValueError as exc: raise HTTPException(404, str(exc)) from None
+
+
+@app.get('/api/projects/{pid}/file')
+def file_details(pid: str, path: str, limit: int = Query(100, ge=1, le=200), offset: int = Query(0, ge=0)):
+    project = project_or_404(pid)
+    try: return file_graph.file_details(project, path, limit, offset)
+    except ValueError as exc: raise HTTPException(404, str(exc)) from None
+
+
+@app.get('/api/projects/{pid}/file/dependencies')
+def file_dependencies(pid: str, path: str, direction: Literal['incoming', 'outgoing'] = 'incoming',
+                      relation: Relation = 'all', limit: int = Query(100, ge=1, le=200), offset: int = Query(0, ge=0)):
+    project = project_or_404(pid)
+    try: return file_graph.file_dependencies(project, path, direction, relation, limit, offset)
+    except ValueError as exc: raise HTTPException(404, str(exc)) from None
+
+
+@app.get('/api/projects/{pid}/file/impact')
+def file_impact(pid: str, path: str, relation: Relation = 'all', depth: Literal['direct', 'transitive'] = 'transitive',
+                limit: int = Query(100, ge=1, le=200), offset: int = Query(0, ge=0)):
+    project = project_or_404(pid)
+    try: return file_graph.file_impact(project, path, relation, depth, limit, offset)
+    except ValueError as exc: raise HTTPException(404, str(exc)) from None
+
 
 @app.get('/api/projects/{pid}/sessions')
 def sessions(pid: str):

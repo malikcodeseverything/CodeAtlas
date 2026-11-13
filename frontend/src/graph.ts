@@ -115,9 +115,10 @@ export const emptyLayout = (key: string, hidden = 0): MapLayout =>
  * Order nodes inside each column to reduce edge crossings (barycenter heuristic),
  * then place columns left to right and centre each column vertically.
  */
-function arrange(columns: Map<number, SymbolInfo[]>, links: [string, string][], sequence: number[], reference: (col: number) => number | undefined) {
+/** `columns` holds ids per column in their initial order. */
+export function arrange(columns: Map<number, string[]>, links: [string, string][], sequence: number[], reference: (col: number) => number | undefined) {
   const colOf = new Map<string, number>();
-  for (const [col, list] of columns) for (const s of list) colOf.set(s.id, col);
+  for (const [col, list] of columns) for (const id of list) colOf.set(id, col);
   const neighbours = new Map<string, string[]>();
   for (const [a, b] of links) {
     if (colOf.get(a) === colOf.get(b)) continue;
@@ -125,7 +126,7 @@ function arrange(columns: Map<number, SymbolInfo[]>, links: [string, string][], 
     (neighbours.get(b) || neighbours.set(b, []).get(b)!).push(a);
   }
   const order = new Map<number, string[]>();
-  for (const [col, list] of columns) order.set(col, [...list].sort(byLocation).map(s => s.id));
+  for (const [col, list] of columns) order.set(col, [...list]);
   const y = new Map<string, number>();
   const place = (col: number) => {
     const ids = order.get(col)!;
@@ -187,7 +188,7 @@ function boundsOf(rects: {x: number; y: number; width: number; height: number}[]
   return {x: minX, y: minY, width: maxX - minX, height: maxY - minY};
 }
 
-const route = (from: number, to: number): EdgeRoute => (from < to ? 'forward' : from === to ? 'same' : 'back');
+export const route = (from: number, to: number): EdgeRoute => (from < to ? 'forward' : from === to ? 'same' : 'back');
 
 const bandLabel = (col: number) =>
   col === 0 ? 'Selected' : col > 0 ? 'It calls' : col === -1 ? 'Calls it directly' : `${-col} calls away`;
@@ -200,16 +201,18 @@ export function layoutImpact(project: Project, selected: string, rel: Relations)
   const chosen = symbols.get(selected);
   if (!chosen) return emptyLayout(key);
 
-  const calleeIds = [...rel.callees.keys()].filter(id => id !== selected && !rel.callers.has(id));
+  const allCallees = [...rel.callees.keys()].filter(id => id !== selected && !rel.callers.has(id));
+  const calleeIds = allCallees.slice(0, MAX_MAP_NODES - 1);
   const room = Math.max(0, MAX_MAP_NODES - 1 - calleeIds.length);
   const callerIds = [...rel.callers.keys()].sort((a, b) => rel.callers.get(a)! - rel.callers.get(b)!);
   const shownCallers = callerIds.slice(0, room);
-  const hidden = callerIds.length - shownCallers.length;
+  const hidden = callerIds.length - shownCallers.length + allCallees.length - calleeIds.length;
 
-  const columns = new Map<number, SymbolInfo[]>([[0, [chosen]]]);
-  const push = (col: number, id: string) => { const s = symbols.get(id); if (s) (columns.get(col) || columns.set(col, []).get(col)!).push(s); };
-  for (const id of shownCallers) push(-rel.callers.get(id)!, id);
-  for (const id of calleeIds) push(1, id);
+  const columns = new Map<number, string[]>([[0, [chosen.id]]]);
+  const push = (col: number, id: string) => { if (symbols.has(id)) (columns.get(col) || columns.set(col, []).get(col)!).push(id); };
+  const located = (ids: string[]) => ids.map(id => symbols.get(id)!).filter(Boolean).sort(byLocation).map(s => s.id);
+  for (const id of located(shownCallers)) push(-rel.callers.get(id)!, id);
+  for (const id of located(calleeIds)) push(1, id);
 
   const visible = new Set<string>([selected, ...shownCallers, ...calleeIds]);
   const merged = edgesBetween(project, visible);
@@ -237,6 +240,49 @@ export function layoutImpact(project: Project, selected: string, rel: Relations)
   return {key, mode: 'focus', nodes, edges, bands, maxDistance, hidden};
 }
 
+/**
+ * Longest-path layering with cycles broken by DFS back edges, then each node pulled down to sit
+ * just above the nearest thing it points to, so most edges span one column.
+ */
+export function layerIds(ids: string[], out: (id: string) => string[]): Map<string, number> {
+  const members = new Set(ids);
+  const state = new Map<string, 1 | 2>();
+  const back = new Set<string>();
+  for (const start of ids) {
+    if (state.has(start)) continue;
+    const stack: [string, number][] = [[start, 0]];
+    state.set(start, 1);
+    while (stack.length) {
+      const top = stack[stack.length - 1];
+      const next = out(top[0])[top[1]++];
+      if (next === undefined) { state.set(top[0], 2); stack.pop(); continue; }
+      if (!members.has(next)) continue;
+      if (state.get(next) === 1) back.add(top[0] + '->' + next);
+      else if (!state.has(next)) { state.set(next, 1); stack.push([next, 0]); }
+    }
+  }
+  const forward = (from: string) => out(from).filter(to => members.has(to) && to !== from && !back.has(from + '->' + to));
+  const indegree = new Map(ids.map(id => [id, 0]));
+  for (const id of ids) for (const to of forward(id)) indegree.set(to, indegree.get(to)! + 1);
+  const layer = new Map(ids.map(id => [id, 0]));
+  const queue = ids.filter(id => indegree.get(id) === 0);
+  const topological: string[] = [];
+  while (queue.length) {
+    const id = queue.shift()!;
+    topological.push(id);
+    for (const to of forward(id)) {
+      layer.set(to, Math.max(layer.get(to)!, layer.get(id)! + 1));
+      indegree.set(to, indegree.get(to)! - 1);
+      if (indegree.get(to) === 0) queue.push(to);
+    }
+  }
+  for (const id of [...topological].reverse()) {
+    const targets = forward(id);
+    if (targets.length) layer.set(id, Math.max(layer.get(id)!, Math.min(...targets.map(t => layer.get(t)!)) - 1));
+  }
+  return layer;
+}
+
 /** Whole-project view: callers on the left, the things they call to the right (longest-path layering). */
 export function layoutOverview(project: Project): MapLayout {
   const key = project.id + '|overview';
@@ -244,53 +290,9 @@ export function layoutOverview(project: Project): MapLayout {
   const connected = project.symbols.filter(s => adj.out.has(s.id) || adj.inc.has(s.id));
   if (!connected.length || connected.length > MAX_MAP_NODES) return emptyLayout(key, connected.length);
   const ids = new Set(connected.map(s => s.id));
-
-  // Break cycles: drop edges that point back to a node still on the DFS stack.
-  const state = new Map<string, 1 | 2>();
-  const back = new Set<string>();
-  for (const s of connected) {
-    if (state.has(s.id)) continue;
-    const stack: [string, number][] = [[s.id, 0]];
-    state.set(s.id, 1);
-    while (stack.length) {
-      const top = stack[stack.length - 1];
-      const next = (adj.out.get(top[0]) || [])[top[1]++];
-      if (next === undefined) { state.set(top[0], 2); stack.pop(); continue; }
-      if (!ids.has(next)) continue;
-      if (state.get(next) === 1) back.add(top[0] + '->' + next);
-      else if (!state.has(next)) { state.set(next, 1); stack.push([next, 0]); }
-    }
-  }
-  const indegree = new Map(connected.map(s => [s.id, 0]));
-  const forward = (from: string) => (adj.out.get(from) || []).filter(to => ids.has(to) && !back.has(from + '->' + to));
-  for (const s of connected) for (const to of forward(s.id)) indegree.set(to, indegree.get(to)! + 1);
-  const layer = new Map(connected.map(s => [s.id, 0]));
-  const queue = connected.filter(s => indegree.get(s.id) === 0).map(s => s.id);
-  while (queue.length) {
-    const id = queue.shift()!;
-    for (const to of forward(id)) {
-      layer.set(to, Math.max(layer.get(to)!, layer.get(id)! + 1));
-      indegree.set(to, indegree.get(to)! - 1);
-      if (indegree.get(to) === 0) queue.push(to);
-    }
-  }
-  // Pull each function down to sit just above the nearest thing it calls, so edges span one row.
-  const topological: string[] = [];
-  {
-    const remaining = new Map(connected.map(s => [s.id, 0]));
-    for (const s of connected) for (const to of forward(s.id)) remaining.set(to, remaining.get(to)! + 1);
-    const ready = connected.filter(s => remaining.get(s.id) === 0).map(s => s.id);
-    while (ready.length) {
-      const id = ready.shift()!; topological.push(id);
-      for (const to of forward(id)) { remaining.set(to, remaining.get(to)! - 1); if (remaining.get(to) === 0) ready.push(to); }
-    }
-  }
-  for (const id of [...topological].reverse()) {
-    const targets = forward(id);
-    if (targets.length) layer.set(id, Math.max(layer.get(id)!, Math.min(...targets.map(t => layer.get(t)!)) - 1));
-  }
-  const columns = new Map<number, SymbolInfo[]>();
-  for (const s of connected) { const col = layer.get(s.id)!; (columns.get(col) || columns.set(col, []).get(col)!).push(s); }
+  const layer = layerIds(connected.map(s => s.id), id => adj.out.get(id) || []);
+  const columns = new Map<number, string[]>();
+  for (const s of [...connected].sort(byLocation)) { const col = layer.get(s.id)!; (columns.get(col) || columns.set(col, []).get(col)!).push(s.id); }
   const merged = edgesBetween(project, ids);
   const ordered = [...columns.keys()].sort((a, b) => a - b);
   const {slot, colOf} = arrange(columns, [...merged.values()].map(e => [e.source, e.target]), ordered.slice(1), col => col - 1);
@@ -303,12 +305,13 @@ export function layoutOverview(project: Project): MapLayout {
 /* Placement on screen                                                 */
 /* ------------------------------------------------------------------ */
 
-export type Placement = {orientation: Orientation; nodes: PlacedNode[]; bands: PlacedBand[]; bounds: Bounds};
+export type LayoutNode = {id: string; col: number; slot: number};
+export type Placement<N extends LayoutNode = MapNodeLayout> = {orientation: Orientation; nodes: (N & {x: number; y: number})[]; bands: PlacedBand[]; bounds: Bounds};
 
 /** Turns abstract columns and slots into canvas coordinates for one orientation. */
-export function place(layout: MapLayout, orientation: Orientation): Placement {
+export function place<N extends LayoutNode>(layout: {nodes: N[]; bands: BandLayout[]}, orientation: Orientation): Placement<N> {
   const horizontal = orientation === 'horizontal';
-  const nodes: PlacedNode[] = layout.nodes.map(n => horizontal
+  const nodes = layout.nodes.map(n => horizontal
     ? {...n, x: n.col * H.along, y: n.slot * H.across}
     : {...n, x: n.slot * V.across, y: n.col * V.along});
   const slots = layout.nodes.map(n => n.slot);
