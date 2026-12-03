@@ -13,7 +13,7 @@ from . import storage
 from .provider_errors import provider_failure
 from .analysis import read_archive, analyze, impact, ANALYSIS_VERSION
 from . import file_graph
-from .config import UploadLimits, IngestionLimitError
+from .config import UploadLimits, IngestionLimitError, UploadConfigurationError
 from starlette.concurrency import run_in_threadpool
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -38,17 +38,24 @@ def project_or_404(pid):
     project = storage.get('project',pid)
     if not project: raise HTTPException(404,'Project not found.')
     if project.get('analysis_version') != ANALYSIS_VERSION:
-        try: project = {**project, **analyze(project['files'])}
+        try:
+            try:
+                limits = UploadLimits.from_env()
+            except UploadConfigurationError:
+                # Existing projects can still be viewed while upload settings are repaired.
+                limits = UploadLimits()
+            project = {**project, **analyze(project['files'], limits)}
         except IngestionLimitError as exc: raise HTTPException(413,str(exc)) from None
         storage.save('project',pid,project)
     return project
 
-def add_project(name, content):
+def add_project(name, content, limits=None):
     try:
-        limits = UploadLimits.from_env()
+        limits = limits or UploadLimits.from_env()
         project = analyze(read_archive(content, limits, name), limits)
         project['path_version'] = 2
     except IngestionLimitError as exc: raise HTTPException(413,str(exc))
+    except UploadConfigurationError as exc: raise HTTPException(503,str(exc)) from None
     except ValueError as exc: raise HTTPException(400,str(exc))
     project['name'] = name
     pid = uuid.uuid4().hex
@@ -57,9 +64,13 @@ def add_project(name, content):
 
 @app.get('/api/health')
 def health():
-    return {'status':'ok','gemini_configured':bool(os.getenv('GOOGLE_API_KEY')),
-            'model':os.getenv('GEMINI_MODEL','gemini-3.5-flash-lite'),
-            'upload_limits':UploadLimits.from_env().public()}
+    result = {'status': 'ok', 'gemini_configured': bool(os.getenv('GOOGLE_API_KEY')),
+              'model': os.getenv('GEMINI_MODEL', 'gemini-3.5-flash-lite')}
+    try:
+        result['upload_limits'] = UploadLimits.from_env().public()
+    except UploadConfigurationError as exc:
+        result['upload_configuration_error'] = str(exc)
+    return result
 
 @app.get('/api/profile')
 def profile(): return storage.get('profile','default') or Profile().model_dump()
@@ -75,12 +86,14 @@ def projects():
 
 @app.post('/api/projects')
 async def upload(file: UploadFile):
-    limits = UploadLimits.from_env()
     try:
+        limits = UploadLimits.from_env()
         content = await file.read(limits.max_zip_bytes + 1)
+    except UploadConfigurationError as exc:
+        raise HTTPException(503, str(exc)) from None
     finally:
         await file.close()
-    return await run_in_threadpool(add_project, file.filename or 'Uploaded project', content)
+    return await run_in_threadpool(add_project, file.filename or 'Uploaded project', content, limits)
 
 @app.post('/api/demo')
 def demo():
@@ -97,6 +110,8 @@ def project(pid: str): return {'id':pid,**project_or_404(pid)}
 def delete(pid: str):
     if not storage.get('project',pid): raise HTTPException(404,'Project not found.')
     storage.delete_project(pid)
+    from .retrieval import clear_project_index
+    clear_project_index(pid)
     return {'deleted':True}
 
 @app.get('/api/projects/{pid}/impact')

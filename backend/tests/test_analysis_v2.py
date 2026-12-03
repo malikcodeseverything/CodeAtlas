@@ -63,9 +63,9 @@ def test_exception_and_match_bindings_shadow_global_function():
     assert not p['edges']
 
 
-def test_unresolved_reasons_distinguish_external_builtin_and_dynamic_calls():
+def test_unresolved_reasons_exclude_builtins_and_retain_external_and_dynamic_calls():
     p=analyze({'a.py':'import external\ndef main(obj):\n len([])\n external.run()\n obj.run()'})
-    assert {u['reason'] for u in p['unresolved']}=={'builtin','external_or_unresolved_import','dynamic_attribute'}
+    assert {u['reason'] for u in p['unresolved']}=={'external_or_unresolved_import','dynamic_attribute'}
 
 
 def test_duplicate_call_sites_do_not_duplicate_callees():
@@ -152,3 +152,89 @@ def test_imported_function_nested_def_is_not_an_attribute():
 def test_duplicate_classes_do_not_expose_methods_from_discarded_definition():
     p=analyze({'a.py':'class A:\n def run(self): pass\nclass A: pass\ndef main(): A.run()'})
     assert not p['edges']
+
+
+def test_overloads_do_not_hide_runtime_implementation_or_its_outgoing_calls():
+    project = analyze({
+        'lib.py': '''from typing import overload as signature
+import typing_extensions as te
+def helper(): pass
+@signature
+def run(x: int): ...
+@te.overload
+def run(x: str): ...
+def run(x): helper()
+def local(): run(1)
+class Runner:
+    @signature
+    def run(self, x: int): ...
+    def run(self, x): helper()
+def invoke(): Runner.run(None, 1)
+''',
+        'app.py': 'from lib import run\ndef remote(): run(2)',
+    })
+    assert pairs(project) == {
+        ('lib.py::run', 'lib.py::helper'), ('lib.py::local', 'lib.py::run'),
+        ('app.py::remote', 'lib.py::run'),
+        ('lib.py::Runner.run', 'lib.py::helper'), ('lib.py::invoke', 'lib.py::Runner.run'),
+    }
+    assert [s['line'] for s in project['symbols'] if s['qualified_name'] == 'run'] == [8]
+
+
+def test_property_setter_and_duplicate_bodies_keep_their_own_bindings():
+    project = analyze({'app.py': '''def validate(value): pass
+def read(): pass
+class Config:
+    @property
+    def value(self):
+        return read()
+    @value.setter
+    def value(self, read):
+        validate(read)
+def duplicate():
+    read()
+def duplicate(read):
+    read()
+'''})
+    assert pairs(project) == {
+        ('app.py::Config.value', 'app.py::read'),
+        ('app.py::Config.value', 'app.py::validate'),
+        ('app.py::duplicate', 'app.py::read'),
+    }
+    assert sum(s['id'] == 'app.py::Config.value' for s in project['symbols']) == 1
+    assert any(u['source'] == 'app.py::duplicate' and u['line'] == 13 for u in project['unresolved'])
+
+
+def test_lambda_calls_and_defaults_preserve_lexical_shadowing():
+    project = analyze({'app.py': '''def helper(value): pass
+def run(xs):
+    sorted(xs, key=lambda item: helper(item))
+    sorted(xs, key=lambda helper=helper(0): helper(1))
+'''})
+    assert [(e['target'], e['line']) for e in project['edges']] == [
+        ('app.py::helper', 3), ('app.py::helper', 4),
+    ]
+    assert [(u['expression'], u['line']) for u in project['unresolved']] == [('helper', 4)]
+
+
+def test_renamed_python_only_wrapper_prefers_more_local_imports():
+    data = archive({
+        'original/app.py': 'from lib import run\ndef main(): run()',
+        'original/lib.py': 'def run(): pass',
+    })
+    project = analyze(read_archive(data, archive_name='renamed.zip'))
+    assert pairs(project) == {('app.py::main', 'lib.py::run')}
+    assert len(project['file_imports']) == 1
+
+
+def test_invalid_upload_configuration_is_reported_without_taking_api_offline(monkeypatch):
+    monkeypatch.setenv('CODEATLAS_MAX_ZIP_BYTES', 'bad')
+    with TestClient(app) as client:
+        health = client.get('/api/health')
+        assert health.status_code == 200
+        assert health.json()['status'] == 'ok'
+        expected = 'CODEATLAS_MAX_ZIP_BYTES must be a positive integer.'
+        assert health.json()['upload_configuration_error'] == expected
+        upload = client.post('/api/projects', files={'file': ('source.zip', b'example')})
+        assert upload.status_code == 503
+        assert upload.json()['detail'] == expected

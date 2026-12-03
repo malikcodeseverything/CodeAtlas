@@ -5,6 +5,9 @@ import os
 class IngestionLimitError(ValueError):
     pass
 
+class UploadConfigurationError(ValueError):
+    pass
+
 @dataclass(frozen=True)
 class UploadLimits:
     max_zip_bytes: int = 50_000_000
@@ -20,11 +23,11 @@ class UploadLimits:
         for name, default in asdict(cls()).items():
             key = 'CODEATLAS_' + name.upper()
             try: value = int(os.getenv(key, str(default)))
-            except ValueError: raise ValueError(f'{key} must be a positive integer.') from None
-            if value <= 0: raise ValueError(f'{key} must be a positive integer.')
+            except ValueError: raise UploadConfigurationError(f'{key} must be a positive integer.') from None
+            if value <= 0: raise UploadConfigurationError(f'{key} must be a positive integer.')
             values[name] = value
         if values['max_file_bytes'] > values['max_source_bytes']:
-            raise ValueError('CODEATLAS_MAX_FILE_BYTES cannot exceed CODEATLAS_MAX_SOURCE_BYTES.')
+            raise UploadConfigurationError('CODEATLAS_MAX_FILE_BYTES cannot exceed CODEATLAS_MAX_SOURCE_BYTES.')
         return cls(**values)
 
     def public(self):

@@ -63,13 +63,20 @@ def test_index_is_invalidated_by_source_model_and_chunk_version(tmp_path,monkeyp
             return np.array([[1.,0.] for _ in texts])
     encoder=Encoder();monkeypatch.setattr(retrieval,'encoder',lambda:encoder)
     p=analyze({'a.py':'def run(): return 1'})
-    retrieval.retrieve('p',p,'run');retrieval.retrieve('p',p,'run')
+    retrieval.retrieve('p',p,'run')
+    with monkeypatch.context() as warm:
+        def unexpected(*args):
+            pytest.fail('Warm retrieval must not hash source or read a persisted index.')
+        warm.setattr(storage, 'get', unexpected)
+        warm.setattr(retrieval, 'source_fingerprint', unexpected)
+        retrieval.retrieve('p',p,'run')
     assert encoder.builds==1
     p=analyze({'a.py':'def run(): return 2'})
     retrieval.retrieve('p',p,'run');assert encoder.builds==2
     monkeypatch.setenv('EMBEDDING_MODEL','different-model')
     retrieval.retrieve('p',p,'run');assert encoder.builds==3
     index=storage.get('index','p');index['version']=0;storage.save('index','p',index)
+    retrieval.clear_project_index('p')
     retrieval.retrieve('p',p,'run');assert encoder.builds==4
     index=storage.get('index','p')
     assert 'vectors_b64' in index and 'vectors' not in index

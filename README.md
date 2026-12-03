@@ -44,7 +44,7 @@ These are application-level limits after multipart parsing, not a public-ingress
 
 The project map API groups indexed Python files by directory and separates imports from resolved calls.
 
-Existing projects are reanalyzed from their stored source when opened under analysis version 3; saved conversations remain intact. Existing vector indexes rebuild lazily if source, model or chunk format changes. Function-aware retrieval chunks fit the embedding tokenizer. Ranking combines semantic cosine similarity with identifier matches and a soft file-diversity penalty. Evidence `score` remains cosine similarity; `retrieval_score` is the combined ranking score. Vectors are stored as compact float32 bytes in SQLite JSON rather than lists of decimal floats.
+Existing projects are reanalyzed from their stored source when opened under analysis version 4; saved conversations remain intact. Existing vector indexes rebuild lazily if source, model or chunk format changes. Function-aware retrieval chunks fit the embedding tokenizer. Ranking combines semantic cosine similarity with identifier matches and a soft file-diversity penalty. Evidence `score` remains cosine similarity; `retrieval_score` is the combined ranking score. Vectors are stored as compact float32 bytes in SQLite JSON rather than lists of decimal floats.
 
 Static edges resolve supported lexical, local-import, relative-import and same-class calls. Dynamic instance calls and ambiguous bindings remain unresolved with reason codes. Module-level calls, inherited dispatch, monkey-patching, decorator execution, re-exports and nonlocal rebinding are not fully resolved. Missing edges never establish safety.
 

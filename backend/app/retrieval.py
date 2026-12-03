@@ -1,15 +1,14 @@
 """Function-aware, bounded chunks with semantic + identifier-aware ranking."""
 from functools import lru_cache
-from hashlib import sha256
 import base64
-import json
 import os
 from pathlib import Path
 import re
 import numpy as np
 from . import storage
+from .analysis import source_fingerprint
 
-INDEX_VERSION = 2
+INDEX_VERSION = 3
 MAX_CHARS = 900
 MAX_LINES = 24
 OVERLAP_LINES = 3
@@ -58,10 +57,6 @@ def chunks(project):
             if len(result) > MAX_CHUNKS:
                 raise ValueError('Project produces too many retrieval chunks. Upload a smaller source subset.')
     return result
-
-
-def fingerprint(project):
-    return sha256(json.dumps(project['files'], sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
 def embedding_text(chunk):
@@ -131,19 +126,45 @@ def rank_chunks(pieces, similarities, query, k):
     return chosen
 
 
-def retrieve(project_id, project, query, k=5):
-    if k <= 0: return []
-    model_name = os.getenv('EMBEDDING_MODEL', 'sentence-transformers/all-MiniLM-L6-v2')
-    digest = fingerprint(project)
+# Keep one decoded index in memory. The persisted index remains the cold-start cache.
+_cached_index = None
+
+
+def get_index(project_id, project, model_name):
+    global _cached_index
+    digest = project.get('source_fingerprint') or source_fingerprint(project['files'])
+    key = (storage.DB, project_id, model_name, INDEX_VERSION, project.get('analysis_version'), digest)
+    cached = _cached_index
+    if cached is not None and cached[0] == key:
+        return cached[1], cached[2]
+
     index = storage.get('index', project_id)
-    if not index or index.get('model') != model_name or index.get('version') != INDEX_VERSION or index.get('fingerprint') != digest:
+    if (not index or index.get('model') != model_name or index.get('version') != INDEX_VERSION
+            or index.get('analysis_version') != project.get('analysis_version') or index.get('fingerprint') != digest):
         model = encoder()
         pieces = fit_chunks(chunks(project), model)
         if not pieces: raise ValueError('Project contains no nonempty source to retrieve.')
         vectors = np.asarray(model.encode([embedding_text(c) for c in pieces], normalize_embeddings=True, batch_size=64), dtype=np.float32)
-        index = {'model': model_name, 'version': INDEX_VERSION, 'fingerprint': digest, 'chunks': pieces,
+        index = {'model': model_name, 'version': INDEX_VERSION, 'fingerprint': digest, 'analysis_version': project.get('analysis_version'), 'chunks': pieces,
                  'shape': list(vectors.shape), 'vectors_b64': base64.b64encode(vectors.tobytes()).decode('ascii')}
         storage.save('index', project_id, index)
     vectors = np.frombuffer(base64.b64decode(index['vectors_b64']), dtype=np.float32).reshape(index['shape'])
+    pieces = index['chunks']
+    _cached_index = (key, pieces, vectors)
+    return pieces, vectors
+
+
+def clear_project_index(project_id):
+    global _cached_index
+    cached = _cached_index
+    if cached is not None and cached[0][:2] == (storage.DB, project_id):
+        _cached_index = None
+
+
+def retrieve(project_id, project, query, k=5):
+    if k <= 0:
+        return []
+    model_name = os.getenv('EMBEDDING_MODEL', 'sentence-transformers/all-MiniLM-L6-v2')
+    pieces, vectors = get_index(project_id, project, model_name)
     vector = encoder().encode([query], normalize_embeddings=True)[0]
-    return rank_chunks(index['chunks'], vectors @ vector, query, min(k, len(index['chunks'])))
+    return rank_chunks(pieces, vectors @ vector, query, min(k, len(pieces)))

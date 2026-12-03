@@ -1,10 +1,12 @@
 """Bounded, in-memory Python source ingestion; uploaded code is never executed."""
+import ast
 import io
 import stat
 import zipfile
 import zlib
 from pathlib import PurePosixPath
 from .config import UploadLimits, IngestionLimitError
+from .file_graph import resolve_file_imports
 
 IGNORED = {'.git', '.venv', 'venv', 'node_modules', '__pycache__', 'site-packages', 'build', 'dist', '__MACOSX'}
 
@@ -55,6 +57,20 @@ def read_archive(content: bytes, limits: UploadLimits | None = None, archive_nam
         zip_stem = PurePosixPath(archive_name).stem if archive_name else None
         markers = {'readme.md', 'pyproject.toml', 'setup.py', 'setup.cfg', 'requirements.txt', 'license'}
         root_markers = {p.split('/', 1)[1].lower() for p in visible_paths}
-        if wrapper + '/__init__.py' not in files and (archive_name is None or zip_stem == wrapper or bool(markers & root_markers)):
-            files = {p.split('/', 1)[1]: source for p, source in files.items()}
+        if wrapper + '/__init__.py' not in files:
+            stripped = {p.split('/', 1)[1]: source for p, source in files.items()}
+            if archive_name is None or zip_stem == wrapper or markers & root_markers:
+                return stripped
+
+            trees = {}
+            for path, source in files.items():
+                try:
+                    trees[path] = ast.parse(source)
+                except (SyntaxError, ValueError, RecursionError):
+                    continue
+            stripped_trees = {p.split('/', 1)[1]: tree for p, tree in trees.items()}
+            kept_imports, _ = resolve_file_imports(files, trees)
+            stripped_imports, _ = resolve_file_imports(stripped, stripped_trees)
+            if len(stripped_imports) > len(kept_imports):
+                return stripped
     return files
