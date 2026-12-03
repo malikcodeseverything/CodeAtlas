@@ -1,14 +1,14 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import type {CSSProperties, FormEvent} from 'react';
+import type {CSSProperties, FormEvent, ReactNode} from 'react';
 import {zipSync, strToU8} from 'fflate';
 import {X} from 'lucide-react';
 import {WorkspaceHeader} from './components/WorkspaceHeader';
 import {SymbolTree} from './components/SymbolTree';
 import {symbolCaption, symbolGraph} from './components/DependencyCanvas';
 import {MapPane} from './components/MapPane';
-import type {Pager} from './components/MapPane';
+import type {AnalysisNotes, Pager} from './components/MapPane';
 import type {CanvasGraph} from './components/GraphView';
-import {FileContext, MapContext} from './components/LevelContext';
+import {EdgeEvidence, FileContext, MapContext, SymbolEdgeEvidence} from './components/LevelContext';
 import {ImpactReportPanel} from './components/ImpactReportPanel';
 import {PaneSeparator} from './components/PaneSeparator';
 import {ProfilePanel} from './components/ProfilePanel';
@@ -41,6 +41,7 @@ export default function App() {
   const [settings, setSettings] = useState(false);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
+  const [uploadConfigurationError, setUploadConfigurationError] = useState('');
   const [notice, setNotice] = useState('');
   const [ready, setReady] = useState(false);
   const [uploadLimits, setUploadLimits] = useState<UploadLimits | null>(null);
@@ -56,7 +57,15 @@ export default function App() {
   const rel = useMemo(() => relations(project ?? emptyProject, selected, depth), [project, selected, depth]);
   const layout = useMemo(() => project && selected ? layoutImpact(project, selected, rel) : emptyLayout('none'), [project, selected, rel]);
   const chosen = project?.symbols.find(s => s.id === selected);
-  const level = useLevelData(project?.id || null, view, options);
+  const [attempt, setAttempt] = useState(0);
+  const [simplify, setSimplify] = useState(false); // also fold links a longer chain already implies
+  const level = useLevelData(project?.id || null, view, options, attempt);
+  // Calls static analysis could not follow, per function, for the warning mark on its card.
+  const unresolvedBySymbol = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const u of project?.unresolved || []) counts.set(u.source, (counts.get(u.source) || 0) + 1);
+    return counts;
+  }, [project]);
 
   /** Every navigation goes through here: it resets paging and any selected arrow. */
   const navigate = useCallback((next: View, keepEdge = false) => {
@@ -94,10 +103,14 @@ export default function App() {
     let live = true;
     (async () => {
       const [list, saved, health] = await Promise.allSettled([
-        api<ProjectSummary[]>('/projects'), api<Profile>('/profile'), api<{gemini_configured: boolean; model: string; upload_limits?: UploadLimits}>('/health'),
+        api<ProjectSummary[]>('/projects'), api<Profile>('/profile'), api<{gemini_configured: boolean; model: string; upload_limits?: UploadLimits; upload_configuration_error?: string}>('/health'),
       ]);
       if (!live) return;
-      if (health.status === 'fulfilled') { setReady(health.value.gemini_configured); setUploadLimits(health.value.upload_limits ?? null); }
+      if (health.status === 'fulfilled') {
+        setReady(health.value.gemini_configured);
+        setUploadLimits(health.value.upload_limits ?? null);
+        setUploadConfigurationError(health.value.upload_configuration_error ?? '');
+      }
       else setError(health.reason.message);
       if (saved.status === 'fulfilled') setProfile(saved.value);
       if (list.status === 'fulfilled') { setProjects(list.value); if (list.value[0]) void open(list.value[0].id); }
@@ -196,17 +209,21 @@ export default function App() {
 
   // Evidence for the selected arrow. In the file view, an arrow between two other files is explained
   // from the file it points to, so selecting it moves there and keeps it selected.
-  let edgeEvidence: FileMapEdge | null = null;
-  if (selectedEdge && view.level === 'map') edgeEvidence = level.map?.edges.items.find(e => e.id === selectedEdge) || null;
-  if (selectedEdge && view.level === 'file') {
-    const [dir, kind, a, b] = selectedEdge.split('|');
-    edgeEvidence = dir === 'out'
-      ? level.outgoing?.edges.items.find(e => e.kind === kind && e.target === a) || null
-      : b === view.path ? level.incoming?.edges.items.find(e => e.kind === kind && e.source === a) || null : null;
+  // One arrow stands for every import and call between its two files, so it can have two sets of evidence.
+  let edgeEvidence: FileMapEdge[] = [];
+  if (selectedEdge && view.level === 'map') {
+    const [, source, target] = selectedEdge.split('|');
+    edgeEvidence = level.map?.edges.items.filter(e => e.source === source && e.target === target) || [];
   }
+  if (selectedEdge && view.level === 'file') {
+    const [dir, a, b] = selectedEdge.split('|');
+    edgeEvidence = (dir === 'out' ? level.outgoing?.edges.items.filter(e => e.target === a)
+      : b === view.path ? level.incoming?.edges.items.filter(e => e.source === a) : null) || [];
+  }
+  edgeEvidence = [...edgeEvidence].sort((x, y) => x.kind.localeCompare(y.kind)); // calls first
   function onEdgeClick(id: string) {
     if (view.level === 'file' && id.startsWith('in|')) {
-      const via = id.split('|')[3];
+      const via = id.split('|')[2];
       if (via !== view.path) { navigate({level: 'file', path: via}, true); setSelectedEdge(id); return; }
     }
     setSelectedEdge(current => (current === id ? null : id));
@@ -214,30 +231,76 @@ export default function App() {
 
   // The graph for the current level. While the next level loads, the previous graph stays so nodes can glide.
   const lastGraph = useRef<CanvasGraph | null>(null);
-  let graph: CanvasGraph | null = null, caption = '';
-  const pagers: Pager[] = [];
+  let graph: CanvasGraph | null = null, caption = '', notes: AnalysisNotes | null = null;
+  const pagers: Pager[] = [], telemetry: string[] = [];
+  const count = (n: number, one: string, many = one + 's') => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+  const NOTE_LINES = 8;
+  const group = (title: string, lines: string[], total = lines.length) => ({title, items: lines.slice(0, NOTE_LINES), more: Math.max(0, total - NOTE_LINES)});
   if (project && view.level === 'symbol') {
-    graph = symbolGraph(layout); caption = symbolCaption(project, layout, chosen?.name);
+    graph = symbolGraph(layout, unresolvedBySymbol); caption = symbolCaption(project, layout, chosen?.name);
+    if (layout.nodes.length) telemetry.push(count(layout.nodes.length, 'function'), count(layout.edges.length, 'call link'));
+    if (layout.hidden > 0) telemetry.push(`${layout.hidden.toLocaleString()} not drawn`);
+    const mine = project.unresolved.filter(u => u.source === selected);
+    notes = {count: mine.length, limitations: project.limitations, groups: mine.length
+      ? [group(`${count(mine.length, 'call')} inside ${chosen?.name || 'this function'} couldn’t be resolved`, mine.map(u => `line ${u.line}: ${u.expression}${u.reason ? ` (${u.reason})` : ''}`))] : []};
   } else if (project && view.level === 'map' && level.map && !level.loading) {
     const m = level.map;
-    graph = projectMapGraph(m);
-    if (m.edges.total === 0 && m.file_links_outside_page === 0 && m.collapsed_internal_file_links === 0) caption = 'No links between files.';
+    const g = projectMapGraph(m, simplify);
+    graph = g;
+    if (m.edges.total === 0 && m.file_links_outside_page === 0 && m.collapsed_internal_file_links === 0) caption = options.relation === 'all' ? 'No links between files here.' : `No ${options.relation === 'imports' ? 'import' : 'call'} links between files here.`;
+    else if (m.edges.items.length === 0 && options.relation !== 'all') caption = `No ${options.relation === 'imports' ? 'import' : 'call'} links to draw here.`;
+    telemetry.push(`Showing ${m.nodes.items.length.toLocaleString()} of ${count(m.nodes.total, m.level === 'directories' ? 'item' : 'file')}`, 
+      g.folded.hub + g.folded.implied ? `${(g.pairs - g.folded.hub - g.folded.implied).toLocaleString()} of ${count(g.pairs, 'link')} drawn, hover a file for the rest` : count(g.pairs, 'link'));
+    if (g.folded.hub) telemetry.push(`${g.folded.hub.toLocaleString()} folded into hubs`);
+    if (g.folded.implied) telemetry.push(`${g.folded.implied.toLocaleString()} implied by longer chains`);
+    if (m.file_links_outside_page > 0) telemetry.push(`${count(m.file_links_outside_page, 'link')} outside this page`);
+    if (m.collapsed_internal_file_links > 0) telemetry.push(`${count(m.collapsed_internal_file_links, 'link')} collapsed inside folders`);
     if (m.nodes.total > m.nodes.items.length) pagers.push({label: 'Items', offset: options.nodeOffset, size: 150, total: m.nodes.total, onPage: nodeOffset => changeOptions({nodeOffset})});
     if (m.edges.total > m.edges.items.length) pagers.push({label: 'Links', offset: options.edgeOffset, size: 500, total: m.edges.total, onPage: edgeOffset => changeOptions({edgeOffset})});
+    // Unresolved calls are known per function for the whole project, so they can be counted for any folder.
+    const fileOf = new Map(project.symbols.map(x => [x.id, x.file]));
+    const prefix = m.directory ? m.directory + '/' : '';
+    const calls = project.unresolved.filter(u => (fileOf.get(u.source) || '').startsWith(prefix));
+    const files = m.nodes.items.filter(n => n.kind === 'file');
+    const imports = files.reduce((sum, n) => sum + (n.kind === 'file' ? n.unresolved_import_count : 0), 0);
+    const groups = [];
+    if (calls.length) groups.push(group(`${count(calls.length, 'call')} couldn’t be resolved${m.directory ? ' in this folder' : ''}`, [], 0));
+    if (imports) groups.push(group(`${count(imports, 'import')} couldn’t be resolved in the files shown`, files.filter(n => n.kind === 'file' && n.unresolved_import_count > 0).map(n => `${n.path}: ${n.kind === 'file' ? n.unresolved_import_count : 0}`)));
+    if (m.path_note) groups.push(group(m.path_note, []));
+    notes = {count: calls.length + imports, limitations: m.limitations, groups};
   } else if (project && view.level === 'file' && level.impact && level.file && !level.loading) {
     const g = fileFocusGraph(view.path, level.impact, level.outgoing);
     graph = g;
-    if (g.nodes.length === 1) caption = 'No links between this file and other files.';
+    if (g.nodes.length === 1) caption = options.relation === 'all' ? 'No links between this file and other files.' : `No ${options.relation === 'imports' ? 'import' : 'call'} links between this file and other files.`;
+    const used = g.nodes.filter(n => n.data.role === 'callee').length;
+    telemetry.push(`Used by ${count(level.impact.affected.total, 'file')}${level.impact.depth === 'transitive' ? `, ${level.impact.direct_count.toLocaleString()} directly` : ''}`, `uses ${count(used, 'file')}`);
     if (level.impact.affected.total > level.impact.affected.items.length) {
       pagers.push({label: 'Files that use it', offset: options.impactOffset, size: 100, total: level.impact.affected.total, onPage: impactOffset => changeOptions({impactOffset})});
     }
+    const f = level.file, bad = f.unresolved_imports;
+    const groups = [];
+    if (bad.total) groups.push(group(`${count(bad.total, 'import')} couldn’t be resolved`, bad.items.map(u => `line ${u.line}: ${u.statement} (${u.reason.replace(/_/g, ' ')})`), bad.total));
+    const calls = project.unresolved.filter(u => u.source.startsWith(view.path + '::'));
+    if (f.file.unresolved_call_count) groups.push(group(`${count(f.file.unresolved_call_count, 'call')} couldn’t be resolved`, calls.map(u => `line ${u.line}: ${u.expression}`), f.file.unresolved_call_count));
+    if (f.file.parse_warnings.length) groups.push(group('This file couldn’t be fully parsed', f.file.parse_warnings));
+    notes = {count: bad.total + f.file.unresolved_call_count, limitations: f.limitations, groups};
   }
   if (graph) lastGraph.current = graph;
   else if (level.loading) graph = lastGraph.current;
 
+  // Evidence for the selected arrow floats over the map, next to the arrow it explains.
+  const closeEdge = () => setSelectedEdge(null);
+  let evidence: ReactNode = null;
+  if (edgeEvidence.length) evidence = edgeEvidence.map((e, i) => <EdgeEvidence key={e.id} edge={e} onClose={i === 0 ? closeEdge : undefined} />);
+  else if (project && selectedEdge && view.level === 'symbol') {
+    const e = layout.edges.find(x => x.id === selectedEdge);
+    const from = e && project.symbols.find(x => x.id === e.source), to = e && project.symbols.find(x => x.id === e.target);
+    if (e && from && to) evidence = <SymbolEdgeEvidence source={from.qualified_name} target={to.qualified_name} file={from.file} lines={e.lines} code={project.files[from.file]} onClose={closeEdge} />;
+  }
+
   const context = !project || view.level === 'symbol' ? undefined
-    : view.level === 'map' ? (level.map ? <MapContext map={level.map} projectName={project.name} edge={edgeEvidence} onCloseEdge={() => setSelectedEdge(null)} /> : <p className="quiet-note">Loading the project map…</p>)
-    : level.file ? <FileContext file={level.file} impact={level.impact} outgoing={level.outgoing} edge={edgeEvidence} onCloseEdge={() => setSelectedEdge(null)}
+    : view.level === 'map' ? (level.map ? <MapContext map={level.map} projectName={project.name} /> : <p className="quiet-note">Loading the project map…</p>)
+    : level.file ? <FileContext file={level.file} impact={level.impact} outgoing={level.outgoing}
         onFile={openFile} onSymbol={select} symbolOffset={options.symbolOffset} onSymbolPage={symbolOffset => changeOptions({symbolOffset})} />
       : <p className="quiet-note">Loading the file…</p>;
   const closeSettings = useCallback(() => setSettings(false), []);
@@ -258,6 +321,11 @@ export default function App() {
         ))}
       </nav>
 
+      {uploadConfigurationError && (
+        <div className="message is-error" role="alert">
+          <span>Uploads unavailable. {uploadConfigurationError}</span>
+        </div>
+      )}
       {busy && !pending && !error && <div className="message is-busy" role="status"><span>{busy}…</span></div>}
       {(error || notice) && (
         <div className={'message' + (error ? ' is-error' : '')} role={error ? 'alert' : 'status'}>
@@ -271,9 +339,9 @@ export default function App() {
           onSelect={select} onOpenFile={openFile} onDelete={removeProject} busy={!!busy} />
         <PaneSeparator label="Resize file list" value={explorerWidth} min={190} max={380} onChange={setExplorerWidth} className="explorer-separator" />
         <MapPane projectId={project?.id || null} view={view} crumbs={project ? crumbs(project.name, view, chosen) : []} onNavigate={v => navigate(v)}
-          options={options} onOptions={changeOptions} graph={graph} caption={caption} pagers={pagers}
-          loading={level.loading} error={view.level === 'symbol' ? '' : level.error}
-          onNodeClick={onNodeClick} onEdgeClick={view.level === 'symbol' ? undefined : onEdgeClick} selectedEdge={selectedEdge}
+          options={options} onOptions={changeOptions} graph={graph} caption={caption} telemetry={telemetry} pagers={pagers}
+          loading={level.loading} error={view.level === 'symbol' ? '' : level.error} notes={notes} evidence={evidence} simplify={simplify} onSimplify={setSimplify} onCloseEvidence={closeEdge}
+          onRetry={() => setAttempt(n => n + 1)} onNodeOpen={onNodeClick} onEdgeClick={onEdgeClick} selectedEdge={selectedEdge}
           empty={{onUpload: () => upload.current?.click(), onExample: () => void openExample(), busy: !!busy, uploadLimits}} />
         <PaneSeparator label="Resize report" value={reportWidth} min={360} max={680} onChange={setReportWidth} reverse />
         <ImpactReportPanel project={project} selected={selected} relations={rel} depth={depth} onSelect={select} context={context}

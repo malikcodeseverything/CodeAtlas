@@ -1,8 +1,10 @@
 import {describe, it} from 'node:test';
 import {strict as assert} from 'node:assert';
 import {crumbs, urls} from './projectView';
-import {fileFocusGraph, projectMapGraph} from './fileCanvas';
-import {bowFor} from './components/GraphView';
+import {fileFocusGraph, hubThreshold, impliedLinks, projectMapGraph} from './fileCanvas';
+import {bowFor, nextInDirection, stagger} from './components/GraphView';
+import {edgePath, weightOf} from './components/FlowEdge';
+import {toneOf} from './components/AstNode';
 import type {FileDependencies, FileImpact, FileMapEdge, FileMapNode, DirectoryMapNode, ProjectMap} from './types';
 
 // Small hand-written API responses for unit tests (not shown in the UI).
@@ -41,8 +43,9 @@ describe('navigation', () => {
 describe('project map graph', () => {
   it('draws an import and a call between the same files as two separate, offset arrows', () => {
     const g = projectMapGraph(map([file('api.py'), file('auth.py')], [link('file:api.py', 'file:auth.py', 'import'), link('file:api.py', 'file:auth.py', 'call')]));
-    assert.equal(g.edges.length, 2);
-    assert.deepEqual(g.edges.map(e => [e.kind, e.dashed, e.offset]).sort(), [['call', false, 5], ['import', true, -5]]);
+    assert.equal(g.edges.length, 1);
+    assert.deepEqual([g.edges[0].id, g.edges[0].kind, g.edges[0].dashed], ['link|file:api.py|file:auth.py', 'call', false]);
+    assert.match(g.edges[0].title, /imports and calls into/);
   });
   it('places importers before what they import and grids unlinked items at the end', () => {
     const lonely = Array.from({length: 10}, (_, i) => file(`x${i}.py`));
@@ -68,7 +71,7 @@ describe('file view graph', () => {
     const col = (p: string) => g.nodes.find(n => n.id === 'file:' + p)!.col;
     assert.deepEqual([col('z.py'), col('a.py'), col('b.py'), col('c.py')], [-2, -1, 0, 1]);
     assert.deepEqual(g.bands.map(b => b.label), ['2 steps away', 'Uses it directly', 'Selected', 'It uses']);
-    assert.equal(g.edges.filter(e => e.source === 'file:a.py').length, 2);
+    assert.equal(g.edges.filter(e => e.source === 'file:a.py').length, 1); // an import and a call between one pair share an arrow
     assert.equal(g.hidden, 0);
   });
   it('drops links to files on an earlier results page', () => {
@@ -85,5 +88,73 @@ describe('edge routing', () => {
     const bows = ['a', 'b', 'c', 'd', 'e', 'f'].map(id => bowFor(id, 3));
     assert.ok(bows.some(b => b > 0) && bows.some(b => b < 0));
     assert.ok(Math.abs(bowFor('a', 50)) <= 280);
+  });
+});
+
+describe('canvas helpers', () => {
+  it('staggers entrances by rank and never by more than 120 ms', () => {
+    assert.equal(stagger(0), 0);
+    assert.equal(stagger(3), 36);
+    assert.equal(stagger(40), 120);
+  });
+  it('draws busier links heavier', () => {
+    assert.deepEqual([undefined, 1, 2, 5, 6, 40].map(weightOf), [1, 1, 2, 2, 3, 3]);
+  });
+  it('puts an edge label on the curve', () => {
+    const straight = edgePath('h-forward', 0, 0, 100, 0);
+    assert.deepEqual(straight.mid, [50, 0]);
+    assert.ok(edgePath('h-forward', 0, 0, 100, 0, 0, 0.36).mid[0] < 50);
+  });
+  it('moves the keyboard cursor to the nearest node in the arrow direction', () => {
+    const nodes = [{id: 'a', x: 0, y: 0}, {id: 'b', x: 300, y: 10}, {id: 'c', x: 300, y: 400}, {id: 'd', x: 0, y: 120}];
+    assert.equal(nextInDirection(nodes, nodes[0], 1, 0)?.id, 'b');
+    assert.equal(nextInDirection(nodes, nodes[0], 0, 1)?.id, 'd');
+    assert.equal(nextInDirection(nodes, nodes[0], -1, 0), null);
+  });
+  it('colours a card by focus, test, distance, then kind', () => {
+    const base = {name: 'x', qualified: 'x', location: '', path: 'x', test: false, kind: 'function', pulse: ''};
+    assert.equal(toneOf({...base, role: 'selected'}), 'focus');
+    assert.equal(toneOf({...base, role: 'caller', test: true}), 'test');
+    assert.equal(toneOf({...base, role: 'caller', distance: 1}), 'direct');
+    assert.equal(toneOf({...base, role: 'caller', distance: 3}), 'transitive');
+    assert.equal(toneOf({...base, role: 'node', kind: 'directory'}), 'dir');
+    assert.equal(toneOf({...base, role: 'node', kind: 'file'}), 'file');
+  });
+});
+
+describe('simplifying a dense map', () => {
+  // 30 files that all import core.py, chained a0 -> a1 -> ... so there are plenty of links.
+  const names = Array.from({length: 30}, (_, i) => `a${i}.py`);
+  const links = [
+    ...names.map(n => link('file:' + n, 'file:core.py', 'import')),
+    ...names.slice(1).map((n, i) => link('file:' + names[i], 'file:' + n, 'call')),
+    link('file:a0.py', 'file:a2.py', 'call'),
+  ];
+  const dense = map([file('core.py'), ...names.map(n => file(n))], links);
+
+  it('folds links into a hub and says how many files use it', () => {
+    const g = projectMapGraph(dense);
+    assert.equal(g.nodes.find(n => n.id === 'file:core.py')!.data.hub, 30);
+    assert.equal(g.folded.hub, 30);
+    assert.ok(g.edges.filter(e => e.target === 'file:core.py').every(e => e.folded === 'hub'));
+    assert.equal(g.edges.length, g.pairs); // folded links stay in the graph, to show on focus
+    assert.equal(g.folded.implied, 0);
+  });
+  it('leaves a small map alone', () => {
+    const g = projectMapGraph(map([file('a.py'), file('b.py'), file('c.py')], [link('file:a.py', 'file:c.py', 'import'), link('file:b.py', 'file:c.py', 'import')]));
+    assert.ok(g.edges.every(e => !e.folded));
+    assert.ok(g.nodes.every(n => n.data.hub === undefined));
+  });
+  it('only folds implied links when asked to simplify', () => {
+    const g = projectMapGraph(dense, true);
+    assert.equal(g.edges.find(e => e.id === 'link|file:a0.py|file:a2.py')!.folded, 'implied');
+    assert.equal(g.edges.find(e => e.id === 'link|file:a0.py|file:a1.py')!.folded, undefined);
+  });
+  it('never treats the two halves of a cycle as implying each other', () => {
+    const col = new Map([['a', 0], ['b', 1], ['c', 2]]);
+    assert.deepEqual([...impliedLinks([['a', 'b'], ['b', 'c'], ['a', 'c'], ['c', 'a']], col)], ['a>c']);
+  });
+  it('scales the hub threshold with the map, within limits', () => {
+    assert.deepEqual([4, 19, 30, 200].map(hubThreshold), [6, 6, 8, 12]);
   });
 });

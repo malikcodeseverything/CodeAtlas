@@ -21,11 +21,14 @@ export function cubicBezier(x1: number, y1: number, x2: number, y2: number) {
   };
 }
 
-/** A soft start and a long settle. Shared by nodes and the camera so they move as one. */
-export const glide = cubicBezier(0.32, 0.72, 0, 1);
-export const MOVE_MS = 680;
-const ENTER_MS = 560;
-const EXIT_MS = 260;
+/** A quick takeoff and a long settle. Shared by nodes and the camera so they move as one. */
+export const glide = cubicBezier(0.22, 1, 0.36, 1);
+export const MOVE_MS = 560;   // filters, paging and re-centring within a level
+export const LEVEL_MS = 640;  // moving between the project, file and symbol levels
+export const EDGE_DELAY_MS = 320; // new edges wait until nodes are close to where they will rest
+const ENTER_MS = 360;
+const EXIT_MS = 220;
+const FADE_MS = 120; // the only motion left when movement is reduced or the graph is too large to tween
 const ENTER_SPREAD = 0.35; // entering nodes start 35% of the way from their anchor
 
 export function usePrefersReducedMotion() {
@@ -61,7 +64,7 @@ const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
  * React Flow's own node state, edges are recomputed from the live positions and stay
  * attached while nodes glide, fade in and fade out.
  */
-export function useMapTransition(items: MotionItem[], edges: MotionEdge[], instant: boolean) {
+export function useMapTransition(items: MotionItem[], edges: MotionEdge[], instant: boolean, moveMs = MOVE_MS) {
   const live = useRef(new Map<string, Frame>());
   const tracks = useRef(new Map<string, Track>());
   const meta = useRef(new Map<string, MotionItem>());
@@ -112,29 +115,37 @@ export function useMapTransition(items: MotionItem[], edges: MotionEdge[], insta
     const newTracks = new Map<string, Track>();
     for (const item of items) {
       const to: Frame = {x: item.x, y: item.y, w: item.w, h: item.h, o: 1, s: 1};
-      const current = tracks.current.get(item.id)?.remove ? undefined : live.current.get(item.id);
-      if (current) {
-        newTracks.set(item.id, {from: current, to, delay: 0, dur: instant ? 0 : MOVE_MS, remove: false});
+      // Whatever a node is doing right now (gliding, fading in, even fading out) is where it continues from,
+      // so an interrupted transition retargets without a jump.
+      const current = live.current.get(item.id);
+      if (current && instant) {
+        newTracks.set(item.id, {from: {...to, o: current.o}, to, delay: 0, dur: current.o < 1 ? FADE_MS : 0, remove: false});
+      } else if (current) {
+        newTracks.set(item.id, {from: current, to, delay: 0, dur: moveMs, remove: false});
+      } else if (instant) {
+        const from: Frame = {...to, o: 0};
+        newTracks.set(item.id, {from, to, delay: 0, dur: FADE_MS, remove: false});
+        live.current.set(item.id, from);
       } else {
         const anchor = item.anchorId ? (live.current.get(item.anchorId) || next.get(item.anchorId)) : undefined;
         const from: Frame = anchor
           ? {...to, x: lerp(anchor.x, to.x, ENTER_SPREAD), y: lerp(anchor.y, to.y, ENTER_SPREAD), o: 0, s: 0.94}
-          : {...to, o: 0, s: 0.96};
-        newTracks.set(item.id, {from, to, delay: instant ? 0 : item.enterDelay, dur: instant ? 0 : ENTER_MS, remove: false});
+          : {...to, o: 0, s: 0.94};
+        newTracks.set(item.id, {from, to, delay: item.enterDelay, dur: ENTER_MS, remove: false});
         live.current.set(item.id, from);
       }
       meta.current.set(item.id, item);
     }
     for (const [id, current] of live.current) {
       if (next.has(id)) continue;
-      newTracks.set(id, {from: current, to: {...current, o: 0, s: 0.97}, delay: 0, dur: instant ? 0 : EXIT_MS, remove: true});
+      newTracks.set(id, {from: current, to: {...current, o: 0, s: instant ? current.s : 0.94}, delay: 0, dur: instant ? FADE_MS : EXIT_MS, remove: true});
     }
     tracks.current = newTracks;
 
     const incoming = new Map(edges.map(e => [e.id, e]));
     for (const [id, edge] of edgeState.current) {
       if (!incoming.has(id) && edge.exitAt === undefined) {
-        edgeState.current.set(id, {...edge, className: (edge.className || '') + ' exiting', exitAt: now + (instant ? 0 : EXIT_MS)});
+        edgeState.current.set(id, {...edge, className: (edge.className || '') + ' exiting', exitAt: now + (instant ? FADE_MS : EXIT_MS)});
       }
     }
     for (const edge of edges) {
@@ -148,7 +159,7 @@ export function useMapTransition(items: MotionItem[], edges: MotionEdge[], insta
     started.current = now;
     render(now);
     return () => cancelAnimationFrame(raf.current);
-  }, [items, edges, instant, render]);
+  }, [items, edges, instant, moveMs, render]);
 
   return frame;
 }

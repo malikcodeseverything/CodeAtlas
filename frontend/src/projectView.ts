@@ -61,9 +61,9 @@ export type LevelData = {
 const EMPTY: LevelData = {map: null, file: null, impact: null, outgoing: null, incoming: null, loading: false, error: ''};
 
 /** Loads what the project map and file levels need. Responses for an outdated view are ignored. */
-export function useLevelData(projectId: string | null, view: View, options: MapOptions): LevelData {
+export function useLevelData(projectId: string | null, view: View, options: MapOptions, attempt = 0): LevelData {
   const [data, setData] = useState<LevelData>(EMPTY);
-  const key = projectId ? JSON.stringify([projectId, view, options]) : '';
+  const key = projectId ? JSON.stringify([projectId, view, options, attempt]) : '';
   useEffect(() => {
     if (!projectId || view.level === 'symbol') { setData(d => (d.loading || d.error ? {...d, loading: false, error: ''} : d)); return; }
     let live = true;
@@ -79,7 +79,7 @@ export function useLevelData(projectId: string | null, view: View, options: MapO
     load.then(next => { if (live) setData({...next, loading: false, error: ''}); })
       .catch(e => { if (live) setData(d => ({...d, loading: false, error: (e as Error).message})); });
     return () => { live = false; };
-    // `key` captures projectId, view and options by value.
+    // `key` captures projectId, view, options and the retry count by value.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
   return data;

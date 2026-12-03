@@ -1,4 +1,5 @@
 import type {FileDependencies, FileDetails, FileEdgeKind, FileImpact, FileMapEdge, ProjectMap} from '../types';
+import {X} from 'lucide-react';
 import {baseName} from '../projectView';
 
 const SYMBOL_PAGE = 100; // the API's default page size for /file
@@ -7,13 +8,13 @@ const symbolName = (id: string) => id.slice(id.indexOf('::') + 2);
 const kindLabel = (kind: FileEdgeKind) => (kind === 'import' ? 'import' : 'call');
 
 /** Source lines behind one arrow. Directory arrows still list the real files and lines. */
-export function EdgeEvidence({edge, onClose}: {edge: FileMapEdge; onClose: () => void}) {
+export function EdgeEvidence({edge, onClose}: {edge: FileMapEdge; onClose?: () => void}) {
   const source = edge.source.replace(/^(file|dir):/, ''), target = edge.target.replace(/^(file|dir):/, '');
   return (
     <section className="evidence-card" aria-label="Link evidence">
       <div className="section-heading">
         <h3><span className={`key key-${edge.kind}`} aria-hidden="true" />{edge.kind === 'import' ? 'Import' : 'Call'} link</h3>
-        <button className="link-button" onClick={onClose}>Close</button>
+        {onClose && <button className="hud-close" aria-label="Close link evidence" onClick={onClose}><X size={14} /></button>}
       </div>
       <p className="evidence-summary"><code>{source}</code> {edge.kind === 'import' ? 'imports' : 'calls into'} <code>{target}</code>, {plural(edge.count, edge.kind === 'import' ? 'statement' : 'call site')}.</p>
       <ul className="evidence-list">
@@ -22,12 +23,13 @@ export function EdgeEvidence({edge, onClose}: {edge: FileMapEdge; onClose: () =>
               <li key={i}>
                 <code className="evidence-where">{e.source_file}:{e.line}</code>
                 <code className="evidence-code">{e.statement}{e.statement_truncated ? ' …' : ''}</code>
-                {(e.conditional || e.scope !== 'module') && <span className="node-tag">{[e.scope !== 'module' && `inside a ${e.scope}`, e.conditional && 'conditional'].filter(Boolean).join(', ')}</span>}
+                {(e.conditional || e.scope !== 'module') && <span className="evidence-badge">{[e.scope !== 'module' && `inside a ${e.scope}`, e.conditional && 'conditional'].filter(Boolean).join(', ')}</span>}
               </li>))
           : edge.evidence.map((e, i) => (
               <li key={i}>
                 <code className="evidence-where">{e.source_file}:{e.line}</code>
                 <code className="evidence-code">{symbolName(e.source_symbol)} → {symbolName(e.target_symbol)}</code>
+                {e.resolution && <span className="evidence-badge">resolved: {e.resolution.replace(/_/g, ' ')}</span>}
               </li>))}
       </ul>
       {edge.evidence_truncated && <p className="quiet-note">Showing {edge.evidence.length} of {edge.count.toLocaleString()}.</p>}
@@ -35,7 +37,29 @@ export function EdgeEvidence({edge, onClose}: {edge: FileMapEdge; onClose: () =>
   );
 }
 
-export function MapContext({map, projectName, edge, onCloseEdge}: {map: ProjectMap; projectName: string; edge: FileMapEdge | null; onCloseEdge: () => void}) {
+/** The call lines behind one arrow on the symbol map, quoted from the uploaded source. */
+export function SymbolEdgeEvidence({source, target, file, lines, code, onClose}: {source: string; target: string; file: string; lines: number[]; code: string | undefined; onClose: () => void}) {
+  const text = code?.split('\n');
+  return (
+    <section className="evidence-card" aria-label="Link evidence">
+      <div className="section-heading">
+        <h3><span className="key key-call" aria-hidden="true" />Call link</h3>
+        <button className="hud-close" aria-label="Close link evidence" onClick={onClose}><X size={14} /></button>
+      </div>
+      <p className="evidence-summary"><code>{source}</code> calls <code>{target}</code>, {plural(lines.length, 'call site')}.</p>
+      <ul className="evidence-list">
+        {lines.map(line => (
+          <li key={line}>
+            <code className="evidence-where">{file}:{line}</code>
+            {text?.[line - 1] !== undefined && <code className="evidence-code">{text[line - 1].trim()}</code>}
+          </li>))}
+      </ul>
+      <span className="evidence-badge">resolved from the syntax tree</span>
+    </section>
+  );
+}
+
+export function MapContext({map, projectName}: {map: ProjectMap; projectName: string}) {
   const links = map.edges.total;
   const none = links === 0 && map.file_links_outside_page === 0 && map.collapsed_internal_file_links === 0;
   return (
@@ -45,26 +69,25 @@ export function MapContext({map, projectName, edge, onCloseEdge}: {map: ProjectM
         <p className="scope-location">{map.directory || 'Project root'}</p>
         <p className="scope-summary">
           {plural(map.scope_file_count, 'Python file')}{map.directory ? ` in this folder, of ${map.project_file_count.toLocaleString()} in the project` : ''}.{' '}
-          {none ? 'No links between files.' : `${plural(links, 'link')} shown.`}
+          {none ? 'No links between files.' : `${plural(links, 'import or call link', 'import and call links')} between them.`}
         </p>
         {map.collapsed_internal_file_links > 0 && <p className="scope-note">{plural(map.collapsed_internal_file_links, 'link')} between files inside a single folder {map.collapsed_internal_file_links === 1 ? 'isn’t' : 'aren’t'} drawn. Open the folder to see {map.collapsed_internal_file_links === 1 ? 'it' : 'them'}.</p>}
         {map.file_links_outside_page > 0 && <p className="scope-note">{plural(map.file_links_outside_page, 'link')} {map.file_links_outside_page === 1 ? 'reaches' : 'reach'} files on another page or outside this folder. A file’s own view lists all of its links.</p>}
         {map.path_note && <p className="caution">{map.path_note}</p>}
-        {!edge && links > 0 && <p className="scope-note">Select an arrow to see the import or call lines behind it.</p>}
+        {links > 0 && <p className="scope-note">Select an arrow on the map to see the import or call lines behind it.</p>}
       </section>
-      {edge && <EdgeEvidence edge={edge} onClose={onCloseEdge} />}
       <details className="report-footnotes"><summary>About these links</summary><p>{map.limitations}</p></details>
     </>
   );
 }
 
 type FileProps = {
-  file: FileDetails; impact: FileImpact | null; outgoing: FileDependencies | null; edge: FileMapEdge | null;
-  onCloseEdge: () => void; onFile: (path: string) => void; onSymbol: (id: string) => void;
+  file: FileDetails; impact: FileImpact | null; outgoing: FileDependencies | null;
+  onFile: (path: string) => void; onSymbol: (id: string) => void;
   symbolOffset: number; onSymbolPage: (offset: number) => void;
 };
 
-export function FileContext({file, impact, outgoing, edge, onCloseEdge, onFile, onSymbol, symbolOffset, onSymbolPage}: FileProps) {
+export function FileContext({file, impact, outgoing, onFile, onSymbol, symbolOffset, onSymbolPage}: FileProps) {
   const uses = new Map<string, Set<FileEdgeKind>>();
   for (const e of outgoing?.edges.items || []) (uses.get(e.target) || uses.set(e.target, new Set()).get(e.target)!).add(e.kind);
   const usedBy = impact?.affected.total ?? 0;
@@ -82,7 +105,6 @@ export function FileContext({file, impact, outgoing, edge, onCloseEdge, onFile, 
         </p>
         {f.parse_warnings.length > 0 && <p className="caution">This file couldn’t be fully parsed: {f.parse_warnings.join('; ')}</p>}
       </section>
-      {edge && <EdgeEvidence edge={edge} onClose={onCloseEdge} />}
       <section className="dependents">
         <div className="section-heading"><h3>Functions and classes</h3></div>
         {file.symbols.items.map(s => (

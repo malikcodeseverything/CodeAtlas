@@ -4,7 +4,7 @@ import type {MapLayout} from '../graph';
 import type {CanvasGraph, CanvasNode} from './GraphView';
 
 /** Symbol level: the selected function in the middle, callers in bands by distance, direct callees to the right. */
-export function symbolGraph(layout: MapLayout): CanvasGraph {
+export function symbolGraph(layout: MapLayout, unresolved?: Map<string, number>): CanvasGraph {
   const byId = new Map(layout.nodes.map(n => [n.id, n]));
   const selected = layout.nodes.find(n => n.role === 'selected')?.id;
   const anchorOf = (id: string) => {
@@ -17,20 +17,22 @@ export function symbolGraph(layout: MapLayout): CanvasGraph {
     id: n.id, col: n.col, slot: n.slot, anchorId: anchorOf(n.id),
     wave: n.role === 'selected' ? 0 : n.role === 'callee' ? 1 : layout.mode === 'overview' ? n.col + 1 : n.distance,
     data: {
-      name: n.symbol.name, qualified: n.symbol.qualified_name, location: `${n.symbol.file.split('/').pop()}:${n.symbol.line}`,
+      name: n.symbol.name, qualified: n.symbol.qualified_name, location: `${n.symbol.file.split('/').pop()} L${n.symbol.line}${n.symbol.end_line > n.symbol.line ? '-' + n.symbol.end_line : ''}`,
       path: `${n.symbol.file}:${n.symbol.line}`, role: n.role, test: isTest(n.symbol), kind: n.symbol.kind, pulse: layout.key,
+      pill: n.role === 'caller' ? 'd=' + n.distance : undefined, distance: n.role === 'caller' ? n.distance : undefined,
+      warn: unresolved?.get(n.id) || 0,
     },
   }));
   const name = (id: string) => byId.get(id)?.symbol.name || id;
   const edges = layout.edges.map(e => {
     const lines = e.lines.length > 1 ? `lines ${e.lines.join(', ')}` : `line ${e.lines[0]}`;
     return {
-      id: e.id, source: e.source, target: e.target, route: e.route, kind: e.kind,
+      id: e.id, source: e.source, target: e.target, route: e.route, kind: e.kind, count: e.lines.length,
       title: `${name(e.source)} calls ${name(e.target)} (${byId.get(e.source)?.symbol.file}, ${lines})`,
       drawFrom: e.kind === 'impact' ? 'target' as const : 'source' as const, wave: e.kind === 'call' ? 1 : e.distance,
     };
   });
-  return {key: layout.key, nodes, edges, bands: layout.bands, maxWave: Math.max(1, layout.maxDistance)};
+  return {key: layout.key, level: 'symbol', nodes, edges, bands: layout.bands, maxWave: Math.max(1, layout.maxDistance)};
 }
 
 /** The one-line note under the symbol map, or '' when there is nothing to say. */
