@@ -37,7 +37,7 @@ def project_summaries():
     # Project listing need not deserialize every repository's complete source text.
     with connect() as db:
         rows = db.execute("""SELECT id, json_extract(body, '$.name'),
-            (SELECT COUNT(*) FROM json_each(records.body, '$.files')),
+            (SELECT COUNT(*) FROM json_each(records.body, '$.files')) + (SELECT COUNT(*) FROM json_each(records.body, '$.other_files')),
             json_array_length(body, '$.symbols')
             FROM records WHERE kind='project' ORDER BY rowid DESC""").fetchall()
     return [{'id':pid,'name':name,'files':count,'symbols':symbols} for pid,name,count,symbols in rows]

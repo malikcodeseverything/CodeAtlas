@@ -11,7 +11,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from . import storage
 from .provider_errors import provider_failure
-from .analysis import read_archive, analyze, impact, ANALYSIS_VERSION
+from .analysis import analyze, impact, ANALYSIS_VERSION
+from .archive import read_sources, language_of
 from . import file_graph
 from .config import UploadLimits, IngestionLimitError, UploadConfigurationError
 from starlette.concurrency import run_in_threadpool
@@ -49,11 +50,22 @@ def project_or_404(pid):
         storage.save('project',pid,project)
     return project
 
+def languages(python, other):
+    counts = {}
+    for path in [*python, *other]:
+        language = language_of(path)
+        counts[language] = counts.get(language, 0) + 1
+    return dict(sorted(counts.items(), key=lambda item: (-item[1], item[0])))
+
 def add_project(name, content, limits=None):
     try:
         limits = limits or UploadLimits.from_env()
-        project = analyze(read_archive(content, limits, name), limits)
+        python, other = read_sources(content, limits, name)
+        project = analyze(python, limits)
         project['path_version'] = 2
+        # Other languages are searchable text only: no symbols, calls or imports are extracted from them.
+        project['other_files'] = other
+        project['languages'] = languages(python, other)
     except IngestionLimitError as exc: raise HTTPException(413,str(exc))
     except UploadConfigurationError as exc: raise HTTPException(503,str(exc)) from None
     except ValueError as exc: raise HTTPException(400,str(exc))
