@@ -5,11 +5,23 @@ import type {Project} from '../types';
 
 type Props = {
   project: Project | null; selected: string; currentFile: string;
-  onSelect: (id: string) => void; onOpenFile: (path: string) => void; onDelete: () => void; busy: boolean;
+  onSelect: (id: string) => void; onOpenFile: (path: string) => void; onOpenSource: (path: string) => void; onDelete: () => void; busy: boolean;
 };
 
 /** Files and the functions inside them. Rows show how many calls away they are from the selection. */
-export function SymbolTree({project, selected, currentFile, onSelect, onOpenFile, onDelete, busy}: Props) {
+/** The language name for a path, from the extension. Only used for labels. */
+export function languageOf(path: string) {
+  const ext = path.toLowerCase().split('.').pop() || '';
+  const names: Record<string, string> = {
+    js: 'JS', jsx: 'JSX', mjs: 'JS', cjs: 'JS', ts: 'TS', tsx: 'TSX', java: 'Java', kt: 'Kotlin', kts: 'Kotlin', go: 'Go', rs: 'Rust',
+    rb: 'Ruby', php: 'PHP', cs: 'C#', swift: 'Swift', scala: 'Scala', c: 'C', h: 'C', cc: 'C++', cpp: 'C++', cxx: 'C++', hpp: 'C++',
+    m: 'ObjC', dart: 'Dart', lua: 'Lua', r: 'R', sql: 'SQL', sh: 'Shell', bash: 'Shell', vue: 'Vue', svelte: 'Svelte', html: 'HTML',
+    css: 'CSS', scss: 'SCSS', md: 'Markdown', rst: 'RST', toml: 'TOML', yaml: 'YAML', yml: 'YAML',
+  };
+  return path.split('/').pop()?.toLowerCase() === 'dockerfile' ? 'Docker' : names[ext] || ext.toUpperCase();
+}
+
+export function SymbolTree({project, selected, currentFile, onSelect, onOpenFile, onOpenSource, onDelete, busy}: Props) {
   const [query, setQuery] = useState('');
   const [closed, setClosed] = useState<Set<string>>(new Set());
   const input = useRef<HTMLInputElement>(null);
@@ -31,6 +43,12 @@ export function SymbolTree({project, selected, currentFile, onSelect, onOpenFile
       const symbols = !q || path.toLowerCase().includes(q) ? all : all.filter(s => s.qualified_name.toLowerCase().includes(q));
       return {path, symbols};
     }).filter(g => g.symbols.length > 0);
+  }, [project, query]);
+  // Files in other languages have no functions to list, so they sit in their own flat section.
+  const others = useMemo(() => {
+    if (!project?.other_files) return [];
+    const q = query.trim().toLowerCase();
+    return Object.keys(project.other_files).filter(path => !q || path.toLowerCase().includes(q)).sort();
   }, [project, query]);
 
   return (
@@ -67,7 +85,20 @@ export function SymbolTree({project, selected, currentFile, onSelect, onOpenFile
             </div>
           );
         })}
-        {project && !groups.length && <p className="quiet-note">Nothing matches “{query}”.</p>}
+        {others.length > 0 && (
+          <div className="tree-section">
+            <h3 className="tree-section-title" title="Searchable in questions. Calls and imports are mapped for Python only.">Other languages <span>text only</span></h3>
+            {others.map(path => (
+              <div key={path} className="file-row is-text">
+                <span className="lang-tag">{languageOf(path)}</span>
+                <button className="file-open" title={`Read ${path}`} onClick={() => onOpenSource(path)}><span className="file-path">{path}</span></button>
+              </div>
+            ))}
+          </div>
+        )}
+        {project && !groups.length && !others.length && (query
+          ? <p className="quiet-note">Nothing matches “{query}”.</p>
+          : <p className="quiet-note">No source files in this project.</p>)}
         {!project && <p className="quiet-note">Files appear here once a project is open.</p>}
       </div>
       {project && <div className="explorer-footer"><button className="link-button" onClick={onDelete} disabled={busy}>Delete project</button></div>}

@@ -5,10 +5,14 @@ export type UploadLimits = {max_zip_bytes: number; max_source_bytes: number; max
 export type Project = {
   id: string; name: string; symbols: SymbolInfo[]; edges: CallEdge[]; files: Record<string, string>;
   warnings: string[]; unresolved: UnresolvedCall[]; limitations: string;
+  /** source in languages other than Python: searchable text, no symbols or dependencies */
+  other_files?: Record<string, string>;
+  /** file count per language, largest first */
+  languages?: Record<string, number>;
 };
 export type ProjectSummary = {id: string; name: string; files: number; symbols: number};
 export type Profile = {experience: string; detail: string; goal: string; risk: string};
-export type Evidence = {file: string; line: number; end_line?: number; source: string; score: number};
+export type Evidence = {file: string; line: number; end_line?: number; source: string; score: number; language?: string};
 export type ToolCall = {name: string; arguments: unknown; result: string};
 export type Turn = {
   request: string; answer: string; selected?: string | null; evidence: Evidence[]; tools: ToolCall[];

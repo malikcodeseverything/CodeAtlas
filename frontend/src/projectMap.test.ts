@@ -158,3 +158,10 @@ describe('simplifying a dense map', () => {
     assert.deepEqual([4, 19, 30, 200].map(hubThreshold), [6, 6, 8, 12]);
   });
 });
+
+describe('language labels', () => {
+  it('names a file by its extension', async () => {
+    const {languageOf} = await import('./components/SymbolTree');
+    assert.deepEqual(['web/App.tsx', 'a/b.go', 'Dockerfile', 'x/README.md', 'lib.rs'].map(languageOf), ['TSX', 'Go', 'Docker', 'Markdown', 'Rust']);
+  });
+});

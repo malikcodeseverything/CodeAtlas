@@ -389,6 +389,23 @@ details.dependents > summary { font-weight: 600; color: var(--ink); }
   font-family: var(--mono); font-size: 11.5px; color: var(--sounding);
 }
 
+/* Files in other languages: listed flat, opened read-only */
+.tree-section { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--contour-soft); }
+.tree-section-title { padding: 4px 12px 4px 14px; font-size: 11.5px; font-weight: 640; letter-spacing: 0.03em; text-transform: uppercase; color: var(--sounding); }
+.tree-section-title span { margin-left: 6px; font-weight: 500; text-transform: none; letter-spacing: 0; color: var(--faint); }
+.file-row.is-text { padding-left: 14px; gap: 6px; }
+.lang-tag {
+  flex-shrink: 0; display: inline-block; min-width: 34px; padding: 0 5px; border-radius: 4px; background: var(--bg-surface-muted);
+  font-family: var(--mono); font-size: 10px; font-weight: 600; line-height: 17px; text-align: center; color: var(--ink-secondary);
+}
+.source-sheet { width: min(760px, 100%); display: flex; flex-direction: column; gap: 12px; }
+.source-sheet-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.source-sheet-path { margin-top: 6px; display: flex; align-items: center; gap: 8px; font-family: var(--mono); font-size: 12px; color: var(--ink-secondary); overflow-wrap: anywhere; }
+.source-sheet-note { font-size: 13px; line-height: 1.5; color: var(--ink-secondary); }
+.source-sheet > .button { justify-self: start; align-self: flex-start; }
+.source-sheet-code { margin: 0; flex-shrink: 0; }
+.languages-note { color: var(--ink-secondary); }
+
 /* Graph canvas ------------------------------------------------------ */
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .map-pane { background: var(--bg-canvas); }

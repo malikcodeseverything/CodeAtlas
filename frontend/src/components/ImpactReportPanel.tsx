@@ -124,7 +124,7 @@ export function ImpactReportPanel(p: Props) {
                   <summary>Evidence: {plural(turn.evidence.length, 'retrieved passage')}, {plural(turn.tools.length, 'tool call')}</summary>
                   {turn.evidence.length > 0 && <h5>Retrieved passages</h5>}
                   {turn.evidence.map((e, j) => (
-                    <details key={j}><summary><code>{e.file}:{e.line}</code> <span className="quiet">similarity {e.score.toFixed(2)}</span></summary><pre>{e.source}</pre></details>
+                    <details key={j}><summary><code>{e.file}:{e.line}</code> {e.language && e.language !== 'Python' && <span className="lang-tag">{e.language}</span>} <span className="quiet">similarity {e.score.toFixed(2)}</span></summary><pre>{e.source}</pre></details>
                   ))}
                   {turn.tools.length > 0 && <h5>Tool calls chosen by the model</h5>}
                   {turn.tools.map((t, j) => (

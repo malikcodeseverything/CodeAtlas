@@ -59,7 +59,8 @@ export function SymbolEdgeEvidence({source, target, file, lines, code, onClose}:
   );
 }
 
-export function MapContext({map, projectName}: {map: ProjectMap; projectName: string}) {
+export function MapContext({map, projectName, languages}: {map: ProjectMap; projectName: string; languages?: Record<string, number>}) {
+  const otherLanguages = Object.entries(languages || {}).filter(([name]) => name !== 'Python');
   const links = map.edges.total;
   const none = links === 0 && map.file_links_outside_page === 0 && map.collapsed_internal_file_links === 0;
   return (
@@ -67,14 +68,20 @@ export function MapContext({map, projectName}: {map: ProjectMap; projectName: st
       <section className="scope">
         <h3>{map.directory ? baseName(map.directory) + '/' : projectName.replace(/\.zip$/i, '')}</h3>
         <p className="scope-location">{map.directory || 'Project root'}</p>
-        <p className="scope-summary">
+        {map.project_file_count === 0 ? <p className="scope-summary">No Python files, so nothing to map.</p> : <p className="scope-summary">
           {plural(map.scope_file_count, 'Python file')}{map.directory ? ` in this folder, of ${map.project_file_count.toLocaleString()} in the project` : ''}.{' '}
           {none ? 'No links between files.' : `${plural(links, 'import or call link', 'import and call links')} between them.`}
-        </p>
+        </p>}
         {map.collapsed_internal_file_links > 0 && <p className="scope-note">{plural(map.collapsed_internal_file_links, 'link')} between files inside a single folder {map.collapsed_internal_file_links === 1 ? 'isn’t' : 'aren’t'} drawn. Open the folder to see {map.collapsed_internal_file_links === 1 ? 'it' : 'them'}.</p>}
         {map.file_links_outside_page > 0 && <p className="scope-note">{plural(map.file_links_outside_page, 'link')} {map.file_links_outside_page === 1 ? 'reaches' : 'reach'} files on another page or outside this folder. A file’s own view lists all of its links.</p>}
         {map.path_note && <p className="caution">{map.path_note}</p>}
         {links > 0 && <p className="scope-note">Select an arrow on the map to see the import or call lines behind it.</p>}
+        {!map.directory && otherLanguages.length > 0 && (
+          <p className="scope-note languages-note">
+            Also in this project: {otherLanguages.map(([name, count]) => `${name} (${count.toLocaleString()})`).join(', ')}.
+            Only Python is mapped. The other files are searchable when you ask a question, and listed under Other languages.
+          </p>
+        )}
       </section>
       <details className="report-footnotes"><summary>About these links</summary><p>{map.limitations}</p></details>
     </>

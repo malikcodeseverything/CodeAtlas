@@ -12,6 +12,8 @@ import {EdgeEvidence, FileContext, MapContext, SymbolEdgeEvidence} from './compo
 import {ImpactReportPanel} from './components/ImpactReportPanel';
 import {PaneSeparator} from './components/PaneSeparator';
 import {ProfilePanel} from './components/ProfilePanel';
+import {SourceSheet} from './components/SourceSheet';
+import {languageOf} from './components/SymbolTree';
 import {EXAMPLE_ARCHIVE, exampleFiles} from './fixtures/auth';
 import {emptyLayout, layoutImpact, relations} from './graph';
 import {fileFocusGraph, projectMapGraph} from './fileCanvas';
@@ -39,6 +41,7 @@ export default function App() {
   const [query, setQuery] = useState('');
   const [profile, setProfile] = useState<Profile>(DEFAULT_PROFILE);
   const [settings, setSettings] = useState(false);
+  const [sourcePath, setSourcePath] = useState<string | null>(null); // a non-Python file open for reading
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [uploadConfigurationError, setUploadConfigurationError] = useState('');
@@ -247,9 +250,10 @@ export default function App() {
     const m = level.map;
     const g = projectMapGraph(m, simplify);
     graph = g;
-    if (m.edges.total === 0 && m.file_links_outside_page === 0 && m.collapsed_internal_file_links === 0) caption = options.relation === 'all' ? 'No links between files here.' : `No ${options.relation === 'imports' ? 'import' : 'call'} links between files here.`;
+    if (m.project_file_count === 0) caption = 'This project has no Python files, so there is no dependency map. Its source is still searchable: ask a question, or open a file from the list on the left.';
+    else if (m.edges.total === 0 && m.file_links_outside_page === 0 && m.collapsed_internal_file_links === 0) caption = options.relation === 'all' ? 'No links between files here.' : `No ${options.relation === 'imports' ? 'import' : 'call'} links between files here.`;
     else if (m.edges.items.length === 0 && options.relation !== 'all') caption = `No ${options.relation === 'imports' ? 'import' : 'call'} links to draw here.`;
-    telemetry.push(`Showing ${m.nodes.items.length.toLocaleString()} of ${count(m.nodes.total, m.level === 'directories' ? 'item' : 'file')}`, 
+    if (m.project_file_count > 0) telemetry.push(`Showing ${m.nodes.items.length.toLocaleString()} of ${count(m.nodes.total, m.level === 'directories' ? 'item' : 'file')}`, 
       g.folded.hub + g.folded.implied ? `${(g.pairs - g.folded.hub - g.folded.implied).toLocaleString()} of ${count(g.pairs, 'link')} drawn, hover a file for the rest` : count(g.pairs, 'link'));
     if (g.folded.hub) telemetry.push(`${g.folded.hub.toLocaleString()} folded into hubs`);
     if (g.folded.implied) telemetry.push(`${g.folded.implied.toLocaleString()} implied by longer chains`);
@@ -299,11 +303,12 @@ export default function App() {
   }
 
   const context = !project || view.level === 'symbol' ? undefined
-    : view.level === 'map' ? (level.map ? <MapContext map={level.map} projectName={project.name} /> : <p className="quiet-note">Loading the project map…</p>)
+    : view.level === 'map' ? (level.map ? <MapContext map={level.map} projectName={project.name} languages={project.languages} /> : <p className="quiet-note">Loading the project map…</p>)
     : level.file ? <FileContext file={level.file} impact={level.impact} outgoing={level.outgoing}
         onFile={openFile} onSymbol={select} symbolOffset={options.symbolOffset} onSymbolPage={symbolOffset => changeOptions({symbolOffset})} />
       : <p className="quiet-note">Loading the file…</p>;
   const closeSettings = useCallback(() => setSettings(false), []);
+  const closeSource = useCallback(() => setSourcePath(null), []);
   const style = {'--explorer-width': explorerOpen ? explorerWidth + 'px' : '0px', '--report-width': reportWidth + 'px'} as CSSProperties;
 
   return (
@@ -336,7 +341,7 @@ export default function App() {
 
       <main className="panes">
         <SymbolTree project={project} selected={selected} currentFile={view.level === 'file' ? view.path : chosen?.file || ''}
-          onSelect={select} onOpenFile={openFile} onDelete={removeProject} busy={!!busy} />
+          onSelect={select} onOpenFile={openFile} onOpenSource={setSourcePath} onDelete={removeProject} busy={!!busy} />
         <PaneSeparator label="Resize file list" value={explorerWidth} min={190} max={380} onChange={setExplorerWidth} className="explorer-separator" />
         <MapPane projectId={project?.id || null} view={view} crumbs={project ? crumbs(project.name, view, chosen) : []} onNavigate={v => navigate(v)}
           options={options} onOptions={changeOptions} graph={graph} caption={caption} telemetry={telemetry} pagers={pagers}
@@ -353,6 +358,10 @@ export default function App() {
           }} />
       </main>
 
+      {project && sourcePath && project.other_files?.[sourcePath] !== undefined && (
+        <SourceSheet path={sourcePath} language={languageOf(sourcePath)} source={project.other_files[sourcePath]} onClose={closeSource}
+          onAsk={() => { setQuery(`Explain what ${sourcePath} does and how it connects to the rest of the project.`); setPane('report'); setSourcePath(null); }} />
+      )}
       {settings && <ProfilePanel profile={profile} onSave={saveProfile} onClose={closeSettings} busy={!!busy} />}
     </div>
   );
