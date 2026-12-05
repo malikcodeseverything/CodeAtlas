@@ -4,6 +4,7 @@ A local-first Python codebase explorer and personalized change-impact assistant.
 
 ## Features
 - Safe ZIP ingestion and Python AST analysis without running uploaded code.
+- Mixed-language repositories: Python gets call graphs and impact analysis; JavaScript, TypeScript, Java, Go, Rust, C/C++, Markdown and other text sources are indexed for retrieval, readable in the app, and citable in answers, but have no dependency map.
 - Interactive dependency map with reverse-call impact traversal and source browser.
 - Persistent developer preferences, projects, and versioned conversation history in SQLite.
 - Local semantic code retrieval using Sentence Transformers and a persisted exact cosine vector index.
@@ -37,6 +38,8 @@ Open http://127.0.0.1:5173. Saved projects reopen automatically; on an empty wor
 ### Upload limits
 
 Defaults: **50 MB ZIP**, **20 MB expanded Python source**, **1 MB per Python file**, **1,000 Python files**, **20,000 archive entries**, and **10,000 symbols** (decimal MB). Override the `CODEATLAS_MAX_*` settings in `.env.example` through your local `.env`, then restart the API. The UI reads active limits from `/api/health`; excessive uploads return HTTP 413. Python source is checked separately from archive size. Non-Python assets and ignored environments are not persisted. Symlinks, unsafe paths, normalized duplicate paths, encrypted or unreadable source are rejected.
+
+Source files in other languages share the byte limits but are best effort: oversized or non-UTF-8 files, minified bundles and vendored folders (`node_modules`, `vendor`, `dist`, `build`) are skipped instead of rejecting the upload.
 
 These are application-level limits after multipart parsing, not a public-ingress or distributed denial-of-service guarantee. This app is still intended for a trusted local user. Increasing limits also increases parsing, database, embedding and browser costs. The graph draws at most 180 components, and long source previews load in 200-line increments.
 
