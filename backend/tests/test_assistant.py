@@ -31,7 +31,7 @@ def test_model_selected_tool_result_and_history_reach_final_call(monkeypatch,pro
         calls=[]
         def __init__(self,**kwargs): pass
         def bind_tools(self,tools):
-            assert {t.name for t in tools}=={'inspect_component','search_code','list_components'}
+            assert {t.name for t in tools}=={'inspect_component','search_code','list_components','list_files','read_file'}
             return self
         def invoke(self,messages):
             self.calls.append(list(messages))

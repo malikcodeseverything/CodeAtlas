@@ -7,8 +7,9 @@ import re
 import numpy as np
 from . import storage
 from .analysis import source_fingerprint
+from .archive import language_of
 
-INDEX_VERSION = 3
+INDEX_VERSION = 4  # 4: chunks carry a language and cover non-Python source
 MAX_CHARS = 900
 MAX_LINES = 24
 OVERLAP_LINES = 3
@@ -26,7 +27,9 @@ def chunks(project):
     by_file = {}
     for symbol in project.get('symbols', []):
         if symbol['kind'] == 'function': by_file.setdefault(symbol['file'], []).append(symbol)
-    for path, source in sorted(project['files'].items()):
+    sources = {**project.get('other_files', {}), **project['files']}
+    for path, source in sorted(sources.items()):
+        language = language_of(path) or 'Text'
         lines = source.splitlines()
         cursor, spans = 0, []
         for symbol in sorted(by_file.get(path, []), key=lambda s: (s['line'], -s['end_line'])):
@@ -43,7 +46,7 @@ def chunks(project):
                 if len(lines[at]) > MAX_CHARS:
                     # Keep accurate line references even for generated single-line source.
                     for column in range(0, len(lines[at]), MAX_CHARS):
-                        result.append({'file': path, 'line': at+1, 'end_line': at+1, 'column': column,
+                        result.append({'file': path, 'line': at+1, 'end_line': at+1, 'column': column, 'language': language,
                                        'source': lines[at][column:column+MAX_CHARS], 'symbol': name, 'header': header})
                     at += 1
                     continue
@@ -52,7 +55,7 @@ def chunks(project):
                 stop = max(stop, at+1)
                 text = '\n'.join(lines[at:stop])
                 if text.strip():
-                    result.append({'file': path, 'line': at+1, 'end_line': stop, 'source': text, 'symbol': name, 'header': header})
+                    result.append({'file': path, 'line': at+1, 'end_line': stop, 'language': language, 'source': text, 'symbol': name, 'header': header})
                 at = max(at+1, stop-OVERLAP_LINES) if stop < end else stop
             if len(result) > MAX_CHUNKS:
                 raise ValueError('Project produces too many retrieval chunks. Upload a smaller source subset.')
@@ -130,9 +133,15 @@ def rank_chunks(pieces, similarities, query, k):
 _cached_index = None
 
 
+def index_fingerprint(project):
+    python = project.get('source_fingerprint') or source_fingerprint(project['files'])
+    other = project.get('other_files')
+    return python if not other else source_fingerprint({'python': python, 'other': source_fingerprint(other)})
+
+
 def get_index(project_id, project, model_name):
     global _cached_index
-    digest = project.get('source_fingerprint') or source_fingerprint(project['files'])
+    digest = index_fingerprint(project)
     key = (storage.DB, project_id, model_name, INDEX_VERSION, project.get('analysis_version'), digest)
     cached = _cached_index
     if cached is not None and cached[0] == key:

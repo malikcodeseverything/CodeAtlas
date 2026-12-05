@@ -6,6 +6,7 @@ from langchain_core.tools import tool
 from langchain_google_genai import ChatGoogleGenerativeAI
 from .analysis import impact
 from .retrieval import retrieve
+from .archive import language_of
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -52,14 +53,33 @@ def run(project_id, project, profile, request, selected, history):
         """Find component IDs by a case-insensitive name or file substring. Empty name lists the first 60."""
         return json.dumps([{k:s[k] for k in ('id','file','line','kind')} for s in project['symbols']
                            if name.lower() in s['id'].lower()][:60])
-    tools = [inspect_component, search_code, list_components]
+    sources = {**project.get('other_files', {}), **project['files']}
+    @tool
+    def list_files(name: str) -> str:
+        """List source file paths containing a case-insensitive substring, in any language. Empty name lists the first 80."""
+        matches = [p for p in sorted(sources) if name.lower() in p.lower()]
+        return json.dumps({'files': [{'path': p, 'language': language_of(p), 'static_analysis': p in project['files']} for p in matches[:80]],
+                           'total': len(matches)})
+    @tool
+    def read_file(path: str, start_line: int = 1, end_line: int = 120) -> str:
+        """Read up to 150 numbered lines of any source file. Use it for files in languages without static analysis."""
+        if path not in sources:
+            return json.dumps({'error': f'No source file named {path}. Use list_files to find the exact path.'})
+        lines = sources[path].splitlines()
+        start = max(1, start_line)
+        end = min(len(lines), end_line, start + 149)
+        return json.dumps({'path': path, 'language': language_of(path), 'start_line': start, 'end_line': end, 'total_lines': len(lines),
+                           'source': '\n'.join(f'{n}: {lines[n - 1]}' for n in range(start, end + 1))})
+    tools = [inspect_component, search_code, list_components, list_files, read_file]
     system = (ROOT/'prompts/system.txt').read_text().replace('{profile}', json.dumps(profile))
     messages = [SystemMessage(content=system)]
     for item in history[-12:]:
         messages.append(HumanMessage(content=json.dumps(historical_request(item))))
         messages.append(AIMessage(content=item['answer']))
     user_prompt = json.dumps({'request': request, 'profile': profile, 'selected_component': selected, 'previous_component': previous_component,
-                             'retrieved_context': evidence, 'analysis_limits': project['limitations']})
+                             'retrieved_context': evidence, 'analysis_limits': project['limitations'],
+                             'languages': project.get('languages') or {'Python': len(project['files'])},
+                             'static_analysis_scope': 'Python files only. Files in other languages are searchable text with no extracted callers, imports or impact.'})
     messages.append(HumanMessage(content=user_prompt))
     model = ChatGoogleGenerativeAI(model=os.getenv('GEMINI_MODEL','gemini-3.5-flash-lite'),
                                    max_tokens=2500, timeout=60, max_retries=1)
