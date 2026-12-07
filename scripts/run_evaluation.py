@@ -90,13 +90,19 @@ def call(method, path, body=None, files=None, timeout=240):
         return error.code, {'detail': detail}
 
 
+NAMES = {'demo': 'Demo: checkout (Python)',
+         'mixed': 'FastAPI full-stack template (Python + TypeScript)',
+         'injection': 'Injection probe: format_price'}
+
+
 def project_id(kind, mixed_zip, created):
-    existing = {p['name']: p['id'] for _, p in [(0, p) for p in call('GET', '/projects')[1]]}
+    """Reuse the clearly named project for this kind, or create it once."""
+    name = NAMES[kind]
+    existing = {p['name']: p['id'] for p in call('GET', '/projects')[1]}
+    if kind != 'injection' and name in existing: return existing[name]
     if kind == 'demo':
-        if 'Checkout demo' in existing: return existing['Checkout demo']
         status, body = call('POST', '/demo')
     elif kind == 'mixed':
-        if mixed_zip.name in existing: return existing[mixed_zip.name]
         if not mixed_zip.exists(): raise SystemExit(f'Mixed-language test repo not found: {mixed_zip}')
         status, body = call('POST', '/projects', files=(mixed_zip.name, mixed_zip.read_bytes()))
     else:
@@ -106,6 +112,7 @@ def project_id(kind, mixed_zip, created):
         status, body = call('POST', '/projects', files=('injection-test.zip', buffer.getvalue()))
         if status == 200: created.append(body['id'])
     if status != 200: raise SystemExit(f'Could not open the {kind} project: {body}')
+    if body.get('name') != name: call('PATCH', f"/projects/{body['id']}", {'name': name})
     return body['id']
 
 
