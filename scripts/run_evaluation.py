@@ -2,7 +2,8 @@
 
 Start the app first (python3 scripts/dev.py), then from the repository root:
     .venv/bin/python scripts/run_evaluation.py
-Optional: --mixed-zip PATH (defaults to ../test-repos/full-stack-fastapi-template.zip), --only CASE_ID
+Optional: --mixed-zip PATH (defaults to ../test-repos/full-stack-fastapi-template.zip),
+          --only C4 or --only C4,F2 to rerun some cases and keep the others in the saved results
 
 Every case uses the real API: your saved profile is changed per case and restored at the end.
 Output: docs/evaluations/final-evaluation.json (full record) and docs/evaluations/final-evaluation.md (summary).
@@ -114,9 +115,10 @@ def ask(pid, request, selected, session_id):
         started = time.perf_counter()
         status, body = call('POST', f'/projects/{pid}/ask', payload)
         seconds = round(time.perf_counter() - started, 2)
-        if status != 429: return status, body, seconds
-        wait = 20 * (attempt + 1)
-        print(f'    rate limited or busy, retrying in {wait}s: {body.get("detail")}')
+        if status not in (429, 503, 504): return status, body, seconds
+        if attempt == 3: break
+        wait = 30 * (attempt + 1)
+        print(f'    Gemini busy or rate limited (HTTP {status}), retrying in {wait}s')
         time.sleep(wait)
     return status, body, seconds
 
@@ -138,16 +140,22 @@ def check_citations(answer, sources):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--mixed-zip', type=Path, default=ROOT.parent / 'test-repos/full-stack-fastapi-template.zip')
-    parser.add_argument('--only', help='run a single case, for example C4')
+    parser.add_argument('--only', help='comma-separated case IDs to rerun, for example C4 or C4,F2')
     args = parser.parse_args()
+    only = {c.strip().upper() for c in args.only.split(',')} if args.only else None
+    if only and only - {c['id'] for c in CASES}: raise SystemExit(f"Unknown case: {', '.join(sorted(only - {c['id'] for c in CASES}))}")
     status, health = call('GET', '/health')
     if status != 200: raise SystemExit('The API is not running. Start it with: python3 scripts/dev.py')
     if not health.get('gemini_configured'): raise SystemExit('GOOGLE_API_KEY is not set in .env.')
     original_profile = call('GET', '/profile')[1]
     created, record = [], {'run_at': datetime.now().isoformat(timespec='seconds'), 'model': health.get('model'), 'cases': []}
+    if only and (OUT / 'final-evaluation.json').exists():
+        # Keep the cases that are not being rerun, so one failed case never costs the others.
+        previous = json.loads((OUT / 'final-evaluation.json').read_text())
+        record['cases'] = [c for c in previous.get('cases', []) if c['id'] not in only]
     try:
         for case in CASES:
-            if args.only and case['id'] != args.only: continue
+            if only and case['id'] not in only: continue
             print(f"{case['id']}  {case['title']}")
             pid = project_id(case['project'], args.mixed_zip, created)
             project = call('GET', f'/projects/{pid}')[1]
@@ -175,14 +183,24 @@ def main():
             saved = call('GET', f'/projects/{pid}/sessions')[1]
             persisted = next((len(s['turns']) for s in saved if s['id'] == session_id), 0)
             record['cases'].append({**{k: case[k] for k in ('id', 'title', 'project', 'profile', 'selected', 'expect')},
+                                    'run_at': datetime.now().isoformat(timespec='seconds'),
                                     'project_id': pid, 'session_id': session_id, 'turns_persisted': persisted, 'turns': turns})
+            save(record)
+    except KeyboardInterrupt:
+        print('\nStopped. Cases that finished are already saved; rerun the rest with --only.')
     finally:
         call('PUT', '/profile', original_profile)
         for pid in created: call('DELETE', f'/projects/{pid}')
+    print(f'\nSaved {OUT / "final-evaluation.json"} and final-evaluation.md')
+
+
+def save(record):
+    """Write results after every case, in the order the cases are defined."""
+    order = {c['id']: i for i, c in enumerate(CASES)}
+    record['cases'].sort(key=lambda c: order.get(c['id'], len(order)))
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / 'final-evaluation.json').write_text(json.dumps(record, indent=2))
     (OUT / 'final-evaluation.md').write_text(summary(record))
-    print(f'\nSaved {OUT / "final-evaluation.json"} and final-evaluation.md')
 
 
 def summary(record):
@@ -200,7 +218,7 @@ def summary(record):
                          f"{', '.join(c['name'] for c in t['tool_calls']) or 'none'} | {valid}/{len(t['citations'])} | {mentioned}/{len(t['mentions'])} |")
     lines += ['', 'Retrieval relevance and answer quality still need a manual label per passage; see the JSON for full text.']
     for case in record['cases']:
-        lines += ['', f"## {case['id']}: {case['title']}", '', f"Profile: {json.dumps(case['profile'])}",
+        lines += ['', f"## {case['id']}: {case['title']}", '', f"Run at: {case.get('run_at', record['run_at'])}", f"Profile: {json.dumps(case['profile'])}",
                   f"Selected component: {case['selected']}", f"Turns saved and reloadable: {case['turns_persisted']}"]
         for t in case['turns']:
             lines += ['', f"### Turn {t['turn']}: {t['request']}", '']
