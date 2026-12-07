@@ -174,6 +174,19 @@ export default function App() {
     catch (e) { setError((e as Error).message); } finally { setBusy(''); }
   }
 
+  async function renameProject() {
+    if (busy || !project) return;
+    const name = window.prompt('Rename this project', project.name)?.trim();
+    if (!name || name === project.name) return;
+    setBusy('Renaming project');
+    try {
+      const saved = await api<{id: string; name: string}>('/projects/' + project.id, {method: 'PATCH', ...jsonBody({name})});
+      setProject({...project, name: saved.name});
+      setProjects(await api<ProjectSummary[]>('/projects'));
+      setNotice(`Renamed to ${saved.name}.`);
+    } catch (e) { setError((e as Error).message); } finally { setBusy(''); }
+  }
+
   async function removeProject() {
     if (busy || !project) return;
     if (!window.confirm(`Delete “${project.name}”, its saved conversations and its search index from this computer?`)) return;
@@ -344,7 +357,7 @@ export default function App() {
 
       <main className="panes">
         <SymbolTree project={project} selected={selected} currentFile={view.level === 'file' ? view.path : chosen?.file || ''}
-          onSelect={select} onOpenFile={openFile} onOpenSource={setSourcePath} onDelete={removeProject} busy={!!busy} />
+          onSelect={select} onOpenFile={openFile} onOpenSource={setSourcePath} onRename={renameProject} onDelete={removeProject} busy={!!busy} />
         <PaneSeparator label="Resize file list" value={explorerWidth} min={190} max={380} onChange={setExplorerWidth} className="explorer-separator" />
         <MapPane projectId={project?.id || null} view={view} crumbs={project ? crumbs(project.name, view, chosen) : []} onNavigate={v => navigate(v)}
           options={options} onOptions={changeOptions} graph={graph} caption={caption} telemetry={telemetry} pagers={pagers}

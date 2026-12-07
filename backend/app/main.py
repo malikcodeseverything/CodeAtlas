@@ -30,6 +30,9 @@ class Profile(BaseModel):
     goal: str = Field(default='Understand change impact', max_length=300)
     risk: str = Field(default='Conservative', max_length=80)
 
+class ProjectName(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+
 class Question(BaseModel):
     request: str = Field(min_length=1, max_length=6000)
     selected: str | None = Field(default=None, max_length=500)
@@ -127,10 +130,19 @@ def demo():
     with zipfile.ZipFile(buffer,'w') as archive:
         for path in (ROOT/'data/sample').rglob('*.py'):
             archive.write(path, str(path.relative_to(ROOT/'data/sample')))
-    return add_project('Checkout demo',buffer.getvalue())
+    return add_project('Demo: checkout (Python)',buffer.getvalue())
 
 @app.get('/api/projects/{pid}')
 def project(pid: str): return {'id':pid,**project_or_404(pid)}
+
+@app.patch('/api/projects/{pid}')
+def rename(pid: str, value: ProjectName):
+    project = project_or_404(pid)
+    name = ' '.join(value.name.split())
+    if not name: raise HTTPException(422,'Project name cannot be empty.')
+    project['name'] = name
+    storage.save('project',pid,project)
+    return {'id':pid,'name':name}
 
 @app.delete('/api/projects/{pid}')
 def delete(pid: str):

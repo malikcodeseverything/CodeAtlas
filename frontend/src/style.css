@@ -317,7 +317,7 @@ code, pre, kbd { font-family: var(--mono); }
 
 /* Simplified chrome ------------------------------------------------- */
 .message.is-busy { color: var(--sounding); }
-.explorer-footer { padding: 10px 16px; border-top: 1px solid var(--contour-soft); }
+.explorer-footer { display: flex; gap: 16px; padding: 10px 16px; border-top: 1px solid var(--contour-soft); }
 .scope { padding-bottom: 12px; }
 details.dependents { padding: 14px 18px; border-top: 1px solid var(--contour-soft); }
 details.dependents > summary { cursor: pointer; font-size: 14px; color: var(--ink-2); line-height: 1.5; }

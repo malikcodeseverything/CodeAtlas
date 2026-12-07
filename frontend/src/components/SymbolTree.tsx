@@ -5,7 +5,7 @@ import type {Project} from '../types';
 
 type Props = {
   project: Project | null; selected: string; currentFile: string;
-  onSelect: (id: string) => void; onOpenFile: (path: string) => void; onOpenSource: (path: string) => void; onDelete: () => void; busy: boolean;
+  onSelect: (id: string) => void; onOpenFile: (path: string) => void; onOpenSource: (path: string) => void; onRename: () => void; onDelete: () => void; busy: boolean;
 };
 
 /** Files and the functions inside them. Rows show how many calls away they are from the selection. */
@@ -21,7 +21,7 @@ export function languageOf(path: string) {
   return path.split('/').pop()?.toLowerCase() === 'dockerfile' ? 'Docker' : names[ext] || ext.toUpperCase();
 }
 
-export function SymbolTree({project, selected, currentFile, onSelect, onOpenFile, onOpenSource, onDelete, busy}: Props) {
+export function SymbolTree({project, selected, currentFile, onSelect, onOpenFile, onOpenSource, onRename, onDelete, busy}: Props) {
   const [query, setQuery] = useState('');
   const [closed, setClosed] = useState<Set<string>>(new Set());
   const input = useRef<HTMLInputElement>(null);
@@ -101,7 +101,7 @@ export function SymbolTree({project, selected, currentFile, onSelect, onOpenFile
           : <p className="quiet-note">No source files in this project.</p>)}
         {!project && <p className="quiet-note">Files appear here once a project is open.</p>}
       </div>
-      {project && <div className="explorer-footer"><button className="link-button" onClick={onDelete} disabled={busy}>Delete project</button></div>}
+      {project && <div className="explorer-footer"><button className="link-button" onClick={onRename} disabled={busy}>Rename</button><button className="link-button" onClick={onDelete} disabled={busy}>Delete project</button></div>}
     </aside>
   );
 }

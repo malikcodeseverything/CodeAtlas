@@ -22,6 +22,15 @@ def test_project_lifecycle(client):
     assert client.delete('/api/projects/'+p['id']).status_code==200
     assert client.get('/api/projects/'+p['id']).status_code==404
 
+def test_project_can_be_renamed(client):
+    p=client.post('/api/demo').json()
+    assert p['name']=='Demo: checkout (Python)'
+    assert client.patch('/api/projects/'+p['id'],json={'name':'  Checkout   sample '}).json()['name']=='Checkout sample'
+    assert client.get('/api/projects').json()[0]['name']=='Checkout sample'
+    assert client.patch('/api/projects/'+p['id'],json={'name':''}).status_code==422
+    assert client.patch('/api/projects/'+p['id'],json={'name':'   '}).status_code==422
+    assert client.patch('/api/projects/missing',json={'name':'x'}).status_code==404
+
 def test_upload_rejection(client):
     assert client.post('/api/projects',files={'file':('bad.zip',b'bad')}).status_code==400
 
