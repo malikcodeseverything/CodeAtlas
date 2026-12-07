@@ -32,6 +32,51 @@ export function bowFor(id: string, span: number) {
   return (hash & 1 ? 1 : -1) * Math.min(80 + (span - 2) * 40, 280);
 }
 
+/**
+ * Where each link meets its node. Links sharing one side of a node spread along it, ordered by where their
+ * other end sits, so they fan out without crossing. When a side is too busy to give every arrowhead its own
+ * room, links of the same kind merge into one shared arrowhead instead (imports and calls stay apart).
+ */
+export function portShifts(edges: {id: string; source: string; target: string; route: EdgeRoute; kind?: string}[],
+  placement: {nodes: {id: string; x: number; y: number}[]}, orientation: Orientation, minGap = 14) {
+  const at = new Map(placement.nodes.map(n => [n.id, {x: n.x + NODE_W / 2, y: n.y + NODE_H / 2}]));
+  const groups = new Map<string, {key: string; kind: string; order: number; tie: number}[]>();
+  const along = (handle: string) => (handle.startsWith('t') || handle.startsWith('b') ? 'x' : 'y');
+  for (const e of edges) {
+    const s = at.get(e.source), t = at.get(e.target);
+    if (!s || !t) continue;
+    const [sourceHandle, targetHandle] = HANDLES[orientation][e.route];
+    for (const [end, node, other, handle] of [['s', e.source, t, sourceHandle], ['t', e.target, s, targetHandle]] as const) {
+      const axis = along(handle);
+      const list = groups.get(end + '|' + node + '|' + handle) || [];
+      list.push({key: e.id + '|' + end, kind: e.kind || '', order: axis === 'x' ? other.x : other.y, tie: axis === 'x' ? other.y : other.x});
+      groups.set(end + '|' + node + '|' + handle, list);
+    }
+  }
+  const shifts = new Map<string, number>(), mixed = new Set<string>();
+  for (const [group, list] of groups) {
+    if (list.length < 2) continue;
+    const handle = group.slice(group.lastIndexOf('|') + 1);
+    const room = along(handle) === 'x' ? NODE_W * 0.7 : NODE_H * 0.7;
+    list.sort((a, b) => a.order - b.order || a.tie - b.tie || a.key.localeCompare(b.key));
+    const gap = Math.min(18, room / (list.length - 1));
+    if (group.startsWith('t|') && gap < minGap) {
+      // Too busy: one meeting point per kind, kinds spaced apart, ordered by where their links come from.
+      const kinds = [...new Set(list.map(i => i.kind))].sort();
+      // Kinds keep their own arrowheads while the side has room for them; otherwise they share one point.
+      const slot = kinds.length < 2 || room / (kinds.length - 1) < minGap ? 0 : room / (kinds.length - 1);
+      for (const item of list) {
+        shifts.set(item.key, (kinds.indexOf(item.kind) - (kinds.length - 1) / 2) * slot);
+        // A point shared by imports and calls gets a neutral arrowhead, so two colours never stack.
+        if (slot === 0 && kinds.length > 1) mixed.add(item.key);
+      }
+      continue;
+    }
+    list.forEach((item, i) => shifts.set(item.key, (i - (list.length - 1) / 2) * gap));
+  }
+  return {shifts, mixed};
+}
+
 /** Entering nodes and edges follow their rank out from the focus, 12 ms apart, never more than 120 ms late. */
 export const stagger = (rank: number) => Math.min(STAGGER_MAX, Math.max(0, rank) * STAGGER_STEP);
 
@@ -54,7 +99,7 @@ export type GraphLevel = 'map' | 'file' | 'symbol';
 export type CanvasNode = {id: string; col: number; slot: number; wave: number; anchorId?: string; data: MapNodeData};
 export type CanvasEdge = {
   id: string; source: string; target: string; route: EdgeRoute; kind: string; title: string;
-  drawFrom: 'source' | 'target'; wave: number; dashed?: boolean; offset?: number; count?: number;
+  drawFrom: 'source' | 'target'; wave: number; dashed?: boolean; count?: number;
   /** not drawn until one of its ends is in focus: it points at a hub, or a longer chain already implies it */
   folded?: 'hub' | 'implied';
 };
@@ -68,15 +113,27 @@ type Props = {
   selectedEdge?: string | null;
   /** Esc with nothing selected: step up one level */
   onBack: () => void;
+  /** nodes to light up: a name search and/or one architectural layer; `seek` steps the camera through matches */
+  spotlight?: Spotlight;
+  onMatches?: (count: number) => void;
 };
+export type Spotlight = {query: string; layer: string | null; seek: number};
+
+/** Nodes whose name or path contains the query (any case), and that sit in the chosen layer. */
+export function spotlightMatches(nodes: CanvasNode[], spot: Spotlight | undefined) {
+  const q = spot?.query.trim().toLowerCase() || '';
+  if (!q && !spot?.layer) return null;
+  return nodes.filter(n => (!q || n.data.name.toLowerCase().includes(q) || n.data.qualified.toLowerCase().includes(q))
+    && (!spot?.layer || n.data.layer === spot.layer || (spot.layer === 'test' && n.data.test)));
+}
 
 const SHORTCUTS: [string, string][] = [
   ['Arrow keys', 'Move between nodes'], ['Enter', 'Open the node'], ['Esc', 'Clear selection, then go up a level'],
-  ['+ and -', 'Zoom'], ['0', 'Fit to view'],
+  ['+ and -', 'Zoom'], ['0', 'Fit to view'], ['/', 'Search the map'],
 ];
 
 /** Animated, auto-oriented graph used by the project map, file view and symbol view. */
-export function GraphView({graph, onNodeOpen, onEdgeClick, selectedEdge, onBack}: Props) {
+export function GraphView({graph, onNodeOpen, onEdgeClick, selectedEdge, onBack, spotlight, onMatches}: Props) {
   const reduced = usePrefersReducedMotion();
   const {fitBounds, zoomIn, zoomOut, getViewport, setCenter} = useReactFlow();
   const width = useStore(s => s.width), height = useStore(s => s.height);
@@ -127,6 +184,10 @@ export function GraphView({graph, onNodeOpen, onEdgeClick, selectedEdge, onBack}
       })),
     ];
     const orientation = placement.orientation;
+    // Arrowheads keep one size on screen, so the room each needs on a node's side depends on the zoom that
+    // fits this graph: about 11px on screen, never closer.
+    const fit = ready && !empty ? Math.min(1.25, fitZoom(placement.bounds, width, height)) : 1;
+    const {shifts, mixed} = portShifts(graph.edges, placement, orientation, 11 * Math.min(4, Math.max(0.8, 1 / fit)));
     const colOf = new Map(graph.nodes.map(n => [n.id, n.col]));
     const edges: MotionEdge[] = graph.edges.map(e => {
       const span = e.route === 'forward' ? (colOf.get(e.target) ?? 0) - (colOf.get(e.source) ?? 0) : 1;
@@ -135,12 +196,13 @@ export function GraphView({graph, onNodeOpen, onEdgeClick, selectedEdge, onBack}
         id: e.id, source: e.source, target: e.target, type: 'flow', sourceHandle, targetHandle, zIndex: 0,
         data: {
           kind: e.kind, shape: `${orientation === 'horizontal' ? 'h' : 'v'}-${e.route}`, title: e.title, count: e.count,
-          drawFrom: e.drawFrom, entering: true, enterDelay: EDGE_DELAY_MS + stagger(e.wave), dashed: !!e.dashed, offset: e.offset || 0, bow: bowFor(e.id, span),
+          drawFrom: e.drawFrom, entering: true, enterDelay: EDGE_DELAY_MS + stagger(e.wave), dashed: !!e.dashed, bow: bowFor(e.id, span),
+          sourceShift: shifts.get(e.id + '|s') || 0, targetShift: shifts.get(e.id + '|t') || 0, mixedArrow: mixed.has(e.id + '|t'),
         },
       };
     });
     return {items, edges};
-  }, [graph, placement]);
+  }, [graph, placement, ready, empty, width, height]);
 
   const frame = useMapTransition(items, edges, instant, moveMs);
 
@@ -163,14 +225,32 @@ export function GraphView({graph, onNodeOpen, onEdgeClick, selectedEdge, onBack}
     return ids;
   }, [focus, graph.edges]);
 
+  // A search or a chosen layer lights its nodes; pointing at a node still shows that node's neighbourhood.
+  const matches = useMemo(() => spotlightMatches(graph.nodes, spotlight), [graph.nodes, spotlight?.query, spotlight?.layer]);
+  const matched = useMemo(() => matches && new Set(matches.map(n => n.id)), [matches]);
+  useEffect(() => { onMatches?.(matches ? matches.length : -1); }, [matches, onMatches]);
+  // Enter in the search box steps through the matches, in reading order, centring each one.
+  const seekRef = useRef(spotlight?.seek ?? 0);
+  useEffect(() => {
+    const seek = spotlight?.seek ?? 0;
+    if (seek === seekRef.current) return;
+    seekRef.current = seek;
+    if (!matches?.length) return;
+    const order = placement.nodes.filter(n => matched!.has(n.id)).sort((a, b) => a.y - b.y || a.x - b.x);
+    const target = order[((seek - 1) % order.length + order.length) % order.length];
+    setCursor(target.id);
+    void setCenter(target.x + NODE_W / 2, target.y + NODE_H / 2, {zoom: Math.max(getViewport().zoom, 0.85), duration: instant ? 0 : 420, ease: glide});
+  }, [spotlight?.seek, matches, matched, placement, instant, setCenter, getViewport]);
+
   const shownNodes = useMemo(() => frame.nodes.map(n => {
     if (n.type !== 'map') return n;
     const classes: string[] = [];
     if (near) classes.push(near.has(n.id) ? 'is-near' : 'is-dimmed');
+    else if (matched) classes.push(matched.has(n.id) ? 'is-match' : 'is-dimmed');
     if (n.id === locked) classes.push('is-locked');
     if (n.id === cursor) classes.push('is-cursor');
     return classes.length ? {...n, className: classes.join(' ')} : n;
-  }), [frame.nodes, near, locked, cursor]);
+  }), [frame.nodes, near, matched, locked, cursor]);
 
   const foldedIds = useMemo(() => new Set(graph.edges.filter(e => e.folded).map(e => e.id)), [graph.edges]);
   const quiet = graph.edges.length - foldedIds.size > QUIET_LIMIT;
@@ -179,8 +259,9 @@ export function GraphView({graph, onNodeOpen, onEdgeClick, selectedEdge, onBack}
     if (foldedIds.has(e.id)) classes.push('is-folded');
     if (e.id === selectedEdge) classes.push('is-selected');
     if (focus) classes.push(e.source === focus || e.target === focus ? 'is-highlighted' : 'is-dimmed');
+    else if (matched) classes.push(matched.has(e.source) && matched.has(e.target) ? 'is-highlighted' : 'is-dimmed');
     return classes.length > 1 ? {...e, className: classes.join(' ')} : e;
-  }), [frame.edges, focus, selectedEdge, foldedIds]);
+  }), [frame.edges, focus, matched, selectedEdge, foldedIds]);
 
   const dataOf = (id: string) => graph.nodes.find(n => n.id === id)?.data;
   function activate(id: string) {
@@ -218,6 +299,7 @@ export function GraphView({graph, onNodeOpen, onEdgeClick, selectedEdge, onBack}
     else if (event.key === '-') void zoomOut({duration: 200});
     else if (event.key === '0') fit();
     else if (event.key === '?') setHelp(v => !v);
+    else if (event.key === '/') { event.preventDefault(); document.querySelector<HTMLInputElement>('.hud-search input')?.focus(); }
   }
 
   const labels = !quiet || zoomedIn;
@@ -230,7 +312,7 @@ export function GraphView({graph, onNodeOpen, onEdgeClick, selectedEdge, onBack}
       aria-label="Dependency graph. Arrow keys move between nodes, Enter opens one, Escape goes back.">
       <ReactFlow
         proOptions={{hideAttribution: true}}
-        className={'impact-flow' + (focus ? ' has-focus' : '') + (quiet ? ' is-quiet' : '') + (labels ? ' labels-on' : '') + (far ? ' lod-far' : '') + (onEdgeClick ? ' edges-clickable' : '')}
+        className={'impact-flow' + (focus || matched ? ' has-focus' : '') + (quiet ? ' is-quiet' : '') + (labels ? ' labels-on' : '') + (far ? ' lod-far' : '') + (onEdgeClick ? ' edges-clickable' : '')}
         nodes={shownNodes} edges={shownEdges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
         minZoom={0.2} maxZoom={1.25} zoomOnDoubleClick={false}
         nodesDraggable={false} nodesConnectable={false} elementsSelectable={false} nodesFocusable={false} edgesFocusable={false}

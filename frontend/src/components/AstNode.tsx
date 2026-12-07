@@ -3,6 +3,7 @@ import {Handle, Position} from '@xyflow/react';
 import type {Node, NodeProps} from '@xyflow/react';
 import {Box, FileCode, FlaskConical, Folder, SquareFunction} from 'lucide-react';
 import type {MapRole} from '../graph';
+import type {Layer} from '../layers';
 
 export type MapNodeData = {
   name: string; qualified: string; location: string; path: string; role: MapRole;
@@ -15,16 +16,21 @@ export type MapNodeData = {
   distance?: number;
   /** calls or imports in this node that static analysis could not resolve */
   warn?: number;
+  /** architectural layer guessed from the path, on the project map */
+  layer?: Layer | null;
 };
 export type MapFlowNode = Node<MapNodeData, 'map'>;
 export type BandNodeData = {label: string; tone: string};
 export type BandFlowNode = Node<BandNodeData, 'band'>;
+
+const LAYER_NAMES: Record<Layer, string> = {api: 'API', service: 'service', data: 'data', ui: 'UI', config: 'config', util: 'utility', test: 'test'};
 
 /** The accent bar: what the node is, or, for nodes a change can reach, how far away it is. */
 export function toneOf(data: MapNodeData) {
   if (data.role === 'selected') return 'focus';
   if (data.test) return 'test';
   if (data.role === 'caller') return (data.distance ?? 1) <= 1 ? 'direct' : 'transitive';
+  if (data.layer) return 'layer-' + data.layer;
   return data.kind === 'directory' ? 'dir' : data.kind === 'file' ? 'file' : 'symbol';
 }
 
@@ -36,7 +42,7 @@ export const AstNode = memo(function AstNode({data}: NodeProps<MapFlowNode>) {
   const Icon = iconOf(data);
   // Handles sit on the unscaled shell so their measured positions stay exact while the card scales in.
   return (
-    <div className="map-node-shell" title={`${data.qualified}, ${data.path}`}>
+    <div className="map-node-shell" title={`${data.qualified}${data.layer ? `, ${LAYER_NAMES[data.layer]} layer` : ''}`}>
       <Handle type="target" position={Position.Left} id="l" isConnectable={false} />
       <Handle type="source" position={Position.Right} id="r" isConnectable={false} />
       <Handle type="target" position={Position.Right} id="rt" isConnectable={false} />

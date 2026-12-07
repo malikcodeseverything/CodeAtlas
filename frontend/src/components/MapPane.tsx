@@ -1,9 +1,10 @@
-import {Fragment, useEffect, useState} from 'react';
+import {Fragment, useCallback, useEffect, useMemo, useState} from 'react';
 import type {ReactNode} from 'react';
 import {ReactFlowProvider} from '@xyflow/react';
-import {ArrowLeft, ChevronRight, CircleAlert, X} from 'lucide-react';
+import {ArrowLeft, ChevronRight, CircleAlert, Search, X} from 'lucide-react';
 import {GraphView} from './GraphView';
-import type {CanvasGraph} from './GraphView';
+import type {CanvasGraph, Spotlight} from './GraphView';
+import {LAYERS} from '../layers';
 import type {Crumb, MapOptions, View} from '../projectView';
 import type {Depth, FileRelation, MapLevel, UploadLimits} from '../types';
 
@@ -51,6 +52,20 @@ export function MapPane(p: Props) {
   const [notesOpen, setNotesOpen] = useState(false);
   const viewKey = JSON.stringify(p.view);
   useEffect(() => setNotesOpen(false), [viewKey]);
+  // Search and the layer legend light up nodes on the canvas. Both reset when the view changes.
+  const [spot, setSpot] = useState<Spotlight>({query: '', layer: null, seek: 0});
+  const [matchCount, setMatchCount] = useState(-1);
+  useEffect(() => setSpot({query: '', layer: null, seek: 0}), [viewKey, p.projectId]);
+  const onMatches = useCallback((n: number) => setMatchCount(n), []);
+  const legend = useMemo(() => {
+    if (!p.graph || p.view.level !== 'map') return [];
+    const counts = new Map<string, number>();
+    for (const n of p.graph.nodes) {
+      const layer = n.data.test ? 'test' : n.data.layer;
+      if (layer) counts.set(layer, (counts.get(layer) || 0) + 1);
+    }
+    return LAYERS.filter(l => counts.has(l.id)).map(l => ({...l, count: counts.get(l.id)!}));
+  }, [p.graph, p.view.level]);
   const parent = [...p.crumbs].reverse().find(c => c.view)?.view || null;
   const back = () => { if (parent) p.onNavigate(parent); };
   // Esc closes whatever is open on top of the graph before it leaves the level.
@@ -80,7 +95,7 @@ export function MapPane(p: Props) {
         ) : (
           <>
             {p.graph
-              ? <ReactFlowProvider><GraphView key={p.projectId} graph={p.graph} onNodeOpen={p.onNodeOpen} onEdgeClick={p.onEdgeClick} selectedEdge={p.selectedEdge} onBack={escape} /></ReactFlowProvider>
+              ? <ReactFlowProvider><GraphView key={p.projectId} graph={p.graph} onNodeOpen={p.onNodeOpen} onEdgeClick={p.onEdgeClick} selectedEdge={p.selectedEdge} onBack={escape} spotlight={spot} onMatches={onMatches} /></ReactFlowProvider>
               : p.loading && <div className="map-skeleton" aria-hidden="true"><i /><i /><i /><i /><i /></div>}
             {p.loading && <div className="map-progress" aria-hidden="true" />}
 
@@ -104,6 +119,18 @@ export function MapPane(p: Props) {
                 <button className="hud-toggle" aria-pressed={p.simplify} title="Hide a direct link when a longer chain already connects the two files. Point at a file to see all of its links." onClick={() => p.onSimplify(!p.simplify)}>Simplify</button>
               )}
               {level === 'file' && <Segmented label="Reach" value={p.options.fileDepth} options={DEPTHS} onChange={fileDepth => p.onOptions({fileDepth})} />}
+              {hasNodes && (
+                <label className="hud-search">
+                  <Search size={14} aria-hidden="true" />
+                  <input type="search" placeholder="Search map" aria-label="Search the nodes on the map" value={spot.query}
+                    onChange={e => setSpot(s => ({...s, query: e.target.value}))}
+                    onKeyDown={e => {
+                      if (e.key === 'Enter') { e.preventDefault(); setSpot(s => ({...s, seek: s.seek + (e.shiftKey ? -1 : 1)})); }
+                      if (e.key === 'Escape') { e.preventDefault(); setSpot(s => ({...s, query: ''})); (e.target as HTMLInputElement).blur(); }
+                    }} />
+                  {spot.query.trim() && <span className="hud-search-count" aria-live="polite">{matchCount < 1 ? 'none' : matchCount}</span>}
+                </label>
+              )}
               {p.notes && (
                 <button className={'notes-pill' + (p.notes.count ? ' has-count' : '')} aria-expanded={notesOpen} onClick={() => setNotesOpen(v => !v)}>
                   <CircleAlert size={13} aria-hidden="true" />{p.notes.count ? `${p.notes.count.toLocaleString()} unresolved` : 'Analysis notes'}
@@ -145,6 +172,16 @@ export function MapPane(p: Props) {
               <div className="hud hud-telemetry" role="status">
                 {p.loading ? <p>Laying out graph…</p> : (
                   <>
+                    {legend.length > 0 && (
+                      <p className="legend" role="group" aria-label="Layers. Choose one to highlight it">
+                        {legend.map(l => (
+                          <button key={l.id} className={`legend-item layer-${l.id}`} aria-pressed={spot.layer === l.id} title={`Named like: ${l.hint}`}
+                            onClick={() => setSpot(s => ({...s, layer: s.layer === l.id ? null : l.id}))}>
+                            <i aria-hidden="true" />{l.label} <span>{l.count}</span>
+                          </button>
+                        ))}
+                      </p>
+                    )}
                     {p.telemetry.length > 0 && <p>{p.telemetry.map((t, i) => <Fragment key={i}>{i > 0 && <i aria-hidden="true">|</i>}<span>{t}</span></Fragment>)}</p>}
                     {p.caption && hasNodes && <p className="telemetry-note">{p.caption}</p>}
                     {p.pagers.map(pg => (

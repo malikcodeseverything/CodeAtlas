@@ -1,3 +1,4 @@
+import {layerOf} from './layers';
 import type {BandLayout} from './graph';
 import {arrange, layerIds, route} from './graph';
 import type {CanvasEdge, CanvasGraph, CanvasNode} from './components/GraphView';
@@ -49,7 +50,7 @@ function nodeData(node: FileMapNode | DirectoryMapNode, pulse: string): MapNodeD
     pill: folder ? plural(node.file_count, 'file') : plural(node.symbol_count, 'def'),
     location: folder ? plural(node.symbol_count, 'definition') : parentDirectory(node.path) || 'project root',
     warn: folder ? 0 : node.unresolved_call_count + node.unresolved_import_count,
-    role: 'node', test: isTestPath(node.path) && !folder, kind: node.kind,
+    role: 'node', test: isTestPath(node.path) && !folder, kind: node.kind, layer: layerOf(node.path),
   };
 }
 

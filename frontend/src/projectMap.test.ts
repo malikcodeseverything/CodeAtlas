@@ -101,9 +101,10 @@ describe('canvas helpers', () => {
     assert.deepEqual([undefined, 1, 2, 5, 6, 40].map(weightOf), [1, 1, 2, 2, 3, 3]);
   });
   it('puts an edge label on the curve', () => {
-    const straight = edgePath('h-forward', 0, 0, 100, 0);
-    assert.deepEqual(straight.mid, [50, 0]);
-    assert.ok(edgePath('h-forward', 0, 0, 100, 0, 0, 0.36).mid[0] < 50);
+    const straight = edgePath('h-forward', 0, 0, 200, 0);
+    assert.equal(straight.mid[1], 0);
+    assert.ok(straight.mid[0] > 50 && straight.mid[0] < 150);
+    assert.ok(edgePath('h-forward', 0, 0, 200, 0, 0, 0.36).mid[0] < straight.mid[0]);
   });
   it('moves the keyboard cursor to the nearest node in the arrow direction', () => {
     const nodes = [{id: 'a', x: 0, y: 0}, {id: 'b', x: 300, y: 10}, {id: 'c', x: 300, y: 400}, {id: 'd', x: 0, y: 120}];
@@ -163,5 +164,28 @@ describe('language labels', () => {
   it('names a file by its extension', async () => {
     const {languageOf} = await import('./components/SymbolTree');
     assert.deepEqual(['web/App.tsx', 'a/b.go', 'Dockerfile', 'x/README.md', 'lib.rs'].map(languageOf), ['TSX', 'Go', 'Docker', 'Markdown', 'Rust']);
+  });
+});
+
+describe('architectural layers', () => {
+  it('reads the layer from the file name first, then the nearest folder', async () => {
+    const {layerOf} = await import('./layers');
+    const cases: [string, string | null][] = [
+      ['backend/app/api/routes/users.py', 'api'], ['backend/app/models.py', 'data'], ['backend/app/crud.py', 'data'],
+      ['backend/app/core/config.py', 'config'], ['backend/app/core/security.py', 'service'], ['backend/app/core/db.py', 'data'],
+      ['backend/tests/api/routes/test_users.py', 'test'], ['app/utils.py', 'util'], ['src/pkg/thing.py', null],
+      ['web/components/Button.py', 'ui'],
+    ];
+    for (const [path, layer] of cases) assert.equal(layerOf(path), layer, path);
+  });
+  it('lights nodes that match the search and the chosen layer together', async () => {
+    const {spotlightMatches} = await import('./components/GraphView');
+    const node = (id: string, layer: string | null, test = false) => ({id, col: 0, slot: 0, wave: 0,
+      data: {name: id.split('/').pop()!, qualified: id, path: id, location: '', role: 'node' as const, test, kind: 'file', pulse: '', layer: layer as never}});
+    const nodes = [node('api/users.py', 'api'), node('api/items.py', 'api'), node('models.py', 'data'), node('tests/test_users.py', 'test', true)];
+    assert.equal(spotlightMatches(nodes, {query: '', layer: null, seek: 0}), null);
+    assert.deepEqual(spotlightMatches(nodes, {query: 'USERS', layer: null, seek: 0})!.map(n => n.id), ['api/users.py', 'tests/test_users.py']);
+    assert.deepEqual(spotlightMatches(nodes, {query: 'users', layer: 'api', seek: 0})!.map(n => n.id), ['api/users.py']);
+    assert.deepEqual(spotlightMatches(nodes, {query: '', layer: 'test', seek: 0})!.map(n => n.id), ['tests/test_users.py']);
   });
 });
