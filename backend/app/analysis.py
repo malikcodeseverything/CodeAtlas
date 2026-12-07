@@ -6,9 +6,9 @@ from hashlib import sha256
 from collections import defaultdict, deque
 from .archive import read_archive  # public compatibility with earlier callers
 from .config import UploadLimits, IngestionLimitError
-from .file_graph import module_name, from_module, resolve_file_imports
+from .file_graph import module_name, from_module, resolve_file_imports, source_roots
 
-ANALYSIS_VERSION = 4
+ANALYSIS_VERSION = 5  # 5: packages under folders such as backend/ resolve by their own name
 LIMITATIONS = ('Static call sites inside functions only, including lambdas and property accessor bodies. Dynamic dispatch, instance types, inheritance, '
                'decorator behavior, monkey-patching, re-exports, module-level calls, and external libraries may be unresolved. '
                'Missing edges do not prove safety; unresolved reasons describe why a target was not confirmed.')
@@ -23,6 +23,7 @@ def analyze(files: dict[str, str], limits: UploadLimits | None = None) -> dict:
     symbols, edges, warnings, unresolved = [], [], [], []
     nodes, bindings, globals_by_scope, nonlocals_by_scope, kinds = {}, {}, {}, {}, {}
     module_names, full, trees = {}, defaultdict(list), {}
+    roots = source_roots(files)
     overload_decorators = {}
     source_lines = {path: source.splitlines() for path, source in files.items()}
 
@@ -32,7 +33,7 @@ def analyze(files: dict[str, str], limits: UploadLimits | None = None) -> dict:
     def import_target(path, node, alias):
         if isinstance(node, ast.Import):
             return alias.name if alias.asname else alias.name.split('.')[0]
-        base = from_module(path, node)
+        base = from_module(path, node, roots)
         return None if base is None else '.'.join(filter(None, (base, alias.name)))
 
     def scope_body(path, body, qualified='', node=None, parents=()):
@@ -137,7 +138,7 @@ def analyze(files: dict[str, str], limits: UploadLimits | None = None) -> dict:
         except (SyntaxError, ValueError, RecursionError) as exc:
             warnings.append(f'{path}:{getattr(exc, "lineno", 0)}: {getattr(exc, "msg", str(exc))}')
             continue
-        module_names[path] = module_name(path)
+        module_names[path] = module_name(path, roots)
         trees[path] = tree
         scope_body(path, tree.body)
 

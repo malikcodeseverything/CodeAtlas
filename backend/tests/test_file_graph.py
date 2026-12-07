@@ -1,3 +1,4 @@
+import ast
 import io
 import zipfile
 import pytest
@@ -155,3 +156,24 @@ def test_old_upload_gets_map_without_guessing_missing_directories_or_losing_chat
         assert result['nodes']['items'][0]['path']=='check_readme.py'
         assert 'Re-upload' in result['path_note']
         assert client.get('/api/projects/old/sessions').json()[0]['turns'][0]['answer']=='Original answer'
+
+
+def test_packages_inside_a_plain_folder_resolve_by_their_own_name():
+    from backend.app.file_graph import source_roots, module_name
+    files = {
+        'backend/app/__init__.py': '',
+        'backend/app/models.py': 'class User: pass\n',
+        'backend/app/api/__init__.py': '',
+        'backend/app/api/users.py': 'from app.models import User\nfrom app import models\n',
+        'backend/tests/test_users.py': 'from app.api.users import User\n',
+        'src/pkg/__init__.py': '',
+    }
+    assert source_roots(files) == ['backend', 'src']
+    assert module_name('backend/app/api/users.py', source_roots(files)) == 'app.api.users'
+    assert module_name('src/pkg/__init__.py', source_roots(files)) == 'pkg'
+    trees = {path: ast.parse(source) for path, source in files.items()}
+    resolved, _ = file_graph.resolve_file_imports(files, trees)
+    assert {(r['source_file'], r['target_file']) for r in resolved} == {
+        ('backend/app/api/users.py', 'backend/app/models.py'),
+        ('backend/tests/test_users.py', 'backend/app/api/users.py'),
+    }

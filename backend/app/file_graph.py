@@ -12,25 +12,46 @@ MAP_LIMITATIONS = (
 )
 
 
-def module_name(path):
+def source_roots(paths):
+    """Folders that hold top-level packages, deepest first: `src`, or `backend` in `backend/app/__init__.py`.
+
+    A package folder (one with __init__.py) whose parent is not a package is imported by its own name,
+    so its parent is where module names start. `src` is always a root, as before.
+    """
+    paths = set(paths)
+    roots = {'src'}
+    for path in paths:
+        if not path.endswith('/__init__.py'): continue
+        package = path[:-len('/__init__.py')]
+        parent = package.rsplit('/', 1)[0] if '/' in package else ''
+        if parent and parent + '/__init__.py' not in paths: roots.add(parent)
+    return sorted(roots, key=lambda root: (-root.count('/'), root))
+
+
+def module_name(path, roots=('src',)):
+    """Dotted module name for a file, counted from the deepest source root that contains it."""
+    for root in roots:
+        if root and path.startswith(root + '/'):
+            path = path[len(root) + 1:]
+            break
     module = path[:-3].replace('/', '.')
-    if module.startswith('src.'): module = module[4:]
     return module[:-9] if module.endswith('.__init__') else module
 
 
-def from_module(path, statement):
+def from_module(path, statement, roots=('src',)):
     """Absolute name for the module part of a from-import, or None if invalid."""
     base = statement.module or ''
     if not statement.level: return base
-    module = module_name(path)
+    module = module_name(path, roots)
     package = module.split('.') if path.endswith('/__init__.py') else module.split('.')[:-1]
     if statement.level > len(package): return None
     return '.'.join(package[:len(package)-statement.level+1] + ([base] if base else []))
 
 
 def resolve_file_imports(files, trees):
+    roots = source_roots(files)
     modules = defaultdict(list)
-    for path in files: modules[module_name(path)].append(path)
+    for path in files: modules[module_name(path, roots)].append(path)
     resolved, unresolved = [], []
 
     def visit(path, node, scope='module', conditional=False):
@@ -39,7 +60,7 @@ def resolve_file_imports(files, trees):
         if isinstance(node, (ast.If, ast.Try, ast.TryStar, ast.For, ast.AsyncFor, ast.While, ast.Match)):
             conditional = True
         if isinstance(node, (ast.Import, ast.ImportFrom)):
-            base = from_module(path, node) if isinstance(node, ast.ImportFrom) else None
+            base = from_module(path, node, roots) if isinstance(node, ast.ImportFrom) else None
             seen = set()
             statement = ast.unparse(node)
             evidence = {'source_file': path, 'line': node.lineno, 'column': node.col_offset,
