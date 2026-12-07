@@ -1,6 +1,6 @@
 # Milestone 2: analysis, retrieval and larger uploads
 
-Branch: `feature/analysis-retrieval-uploads`. Baseline: committed milestone-one checkpoint `31a60c1`. Candidate changes are uncommitted pending owner review. No frontend redesign was performed.
+Baseline: milestone-one commit `31a60c1`. "Candidate" below means the milestone-two version measured against that baseline.
 
 ## What changed
 
@@ -39,7 +39,7 @@ Recorded timings measure localhost TestClient execution on this machine, not bro
 
 `token-budget.json` verifies the real embedding tokenizer on generated source with a long line. Every produced embedding input fits the model context.
 
-## Final checks and owner acceptance
+## Final checks
 
 68 backend tests and 21 frontend tests pass; production build and whitespace checks pass. Test servers used only a temporary database on ports 8001/5190. The normal app database was not used by the test run.
 
@@ -72,43 +72,4 @@ For manual verification, restart the normal API, upload a repository with a func
 
 This remains a trusted single-user localhost prototype. Multipart parsing occurs before route-level upload validation; these bounds are not a hardened public-ingress limit. Larger source increases CPU, memory, database and initial embedding costs. Runtime dispatch, inheritance, decorator behavior, monkey-patching, re-exports, nonlocal rebinding and module-level calls remain incomplete. The graph is bounded and not all connected components are drawn at once. Library/runtime claims in model prose still need review. The three-profile evaluation is milestone 3.
 
-Vite retains its non-blocking large-bundle advisory. No commits or pushes were made.
-
-## Suggested commits (repository root)
-
-Review each staged file list. These commands do not include `.env` and do not push. The order keeps dependent code together.
-
-### 1. Ingestion and static analysis
-
-```sh
-git add .env.example backend/app/archive.py backend/app/config.py backend/app/analysis.py backend/app/main.py backend/app/storage.py backend/tests/test_analysis_v2.py scripts/verify_milestone2_uploads.py
-git diff --cached --stat
-git commit -m "Expand bounded uploads and improve static call resolution"
-```
-
-### 2. Retrieval and tool evidence
-
-```sh
-git add backend/app/retrieval.py backend/app/assistant.py backend/tests/test_assistant.py backend/tests/test_retrieval_v2.py scripts/evaluate_milestone2.py
-git diff --cached --stat
-git commit -m "Improve source retrieval and bound component evidence"
-```
-
-### 3. Large-project frontend handling
-
-```sh
-git add frontend/src/App.tsx frontend/src/types.ts frontend/src/graph.ts frontend/src/graph.test.ts frontend/src/components/DependencyCanvas.tsx frontend/src/components/CodeEvidence.tsx
-git diff --cached --stat
-git commit -m "Bound large-project graphs and source previews"
-```
-
-### 4. Setup and measured verification evidence
-
-```sh
-git add README.md docs/verification/milestone-2
-git diff --cached --stat
-git commit -m "Document upload settings and measured analysis improvements"
-git status
-```
-
-After review and a clean working tree, milestone 3 can start on `feature/evaluation-suite`.
+Vite retains its non-blocking large-bundle advisory.

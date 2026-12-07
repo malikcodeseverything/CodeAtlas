@@ -20,9 +20,9 @@ Completed November 10, 2026, against baseline commit `72ad7dc`. No application s
 - `sample-source.json`: synthetic source analyzed during the checks.
 - `desktop-history.jpg`, `mobile-history.jpg`, `new-response.jpg`: browser screenshots.
 
-The run used a separate temporary SQLite database. The owner’s normal database, saved profiles and conversations were untouched. API credentials are not included. All model requests used the synthetic authentication example; its tests were not executed.
+The run used a separate temporary SQLite database. The normal application database, saved profiles and conversations were untouched. API credentials are not included. All model requests used the synthetic authentication example; its tests were not executed.
 
-## Owner verification before committing
+## Manual check
 
 1. Start the normal app with `python3 scripts/dev.py` from the repository root.
 2. Open the example and start a new conversation about `verify_jwt_token`.
@@ -33,14 +33,3 @@ The run used a separate temporary SQLite database. The owner’s normal database
 ## Remaining scope
 
 These checks validate the recent context and UI behavior; they do not demonstrate universal LLM correctness. The original fixture is incomplete as a runnable service, and library/runtime assumptions still require developer review. Larger uploads, better static-analysis evidence and retrieval quality are milestone 2. The three-profile evaluation is milestone 3. Vite’s bundle-size advisory remains non-blocking.
-
-## Commit
-
-From the repository root:
-
-```sh
-git add docs/verification/milestone-1
-git diff --cached --stat
-git commit -m "Record end-to-end context and UI verification"
-```
-
