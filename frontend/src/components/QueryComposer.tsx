@@ -4,7 +4,7 @@ import type {FormEvent} from 'react';
 type Props = {
   query: string; onChange: (value: string) => void; onSubmit: (event: FormEvent) => void;
   busy: boolean; disabled: boolean; refining: boolean; ready: boolean;
-  scopeName?: string; onWholeProject: () => void;
+  scopeName?: string; viewingName?: string; onWholeProject: () => void;
 };
 
 const LIMIT = 6000;
@@ -21,7 +21,7 @@ export function QueryComposer(p: Props) {
         )}
         <textarea id="impact-query" aria-label={p.refining ? 'Follow-up request' : 'Change request'} maxLength={LIMIT} rows={2} value={p.query}
           disabled={p.disabled}
-          placeholder={p.refining ? 'Refine the report' : p.scopeName ? 'What are you planning to change?' : 'Ask about the whole project'}
+          placeholder={p.refining ? 'Refine the report' : p.scopeName ? 'What are you planning to change?' : p.viewingName ? `Ask about ${p.viewingName} or the whole project` : 'Ask about the whole project'}
           onChange={e => p.onChange(e.target.value)}
           onKeyDown={e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); e.currentTarget.form?.requestSubmit(); } }} />
         <div className="composer-bar">

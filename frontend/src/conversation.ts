@@ -1,7 +1,7 @@
 import {api, jsonBody} from './api';
 import type {Session, Turn} from './types';
 
-export type AnalysisRequest = {request: string; selected: string | null; session_id: string | null};
+export type AnalysisRequest = {request: string; selected: string | null; viewing?: string | null; session_id: string | null};
 export type SavedTurn = Turn & {session_id: string};
 
 // Saving a report and refreshing the navigation list have different failure semantics.

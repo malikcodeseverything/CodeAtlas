@@ -33,7 +33,21 @@ class Profile(BaseModel):
 class Question(BaseModel):
     request: str = Field(min_length=1, max_length=6000)
     selected: str | None = Field(default=None, max_length=500)
+    viewing: str | None = Field(default=None, max_length=600)
     session_id: str | None = Field(default=None, max_length=80)
+
+def map_view(project, viewing):
+    """Turn 'folder:<path>' or 'file:<path>' into the place the user is looking at, or None if it isn't in the project."""
+    if not viewing or ':' not in viewing: return None
+    kind, path = viewing.split(':', 1)
+    path = path.strip('/')
+    files = sorted(project['files'])
+    if kind == 'file' and path in project['files']:
+        return {'kind': 'file', 'path': path}
+    if kind == 'folder' and path:
+        inside = [f for f in files if f.startswith(path + '/')]
+        if inside: return {'kind': 'folder', 'path': path, 'python_files': inside[:40], 'python_file_count': len(inside)}
+    return None
 
 def project_or_404(pid):
     project = storage.get('project',pid)
@@ -184,8 +198,9 @@ def ask(pid: str, question: Question):
     if not analysis_lock.acquire(blocking=False): raise HTTPException(429,'Another analysis is running. Please wait.')
     try:
         from .assistant import run
-        result = run(pid,project,profile(),question.request,question.selected,(session or {}).get('turns',[]))
-        turn = {'request':question.request,'selected':question.selected,**result}
+        viewing = map_view(project, question.viewing)
+        result = run(pid,project,profile(),question.request,question.selected,(session or {}).get('turns',[]),viewing)
+        turn = {'request':question.request,'selected':question.selected,'viewing':viewing,**result}
         session = session or {'project_id':pid,'turns':[]}
         session['turns'].append(turn)
         storage.save('session',sid,session)

@@ -33,6 +33,9 @@ export default function App() {
   const [options, setOptions] = useState<MapOptions>(DEFAULT_OPTIONS);
   const [selectedEdge, setSelectedEdge] = useState<string | null>(null);
   const selected = view.level === 'symbol' ? view.id : '';
+  // The folder or file open on the map, so "what does this part do" has something to point at.
+  const viewing = view.level === 'file' ? `file:${view.path}` : view.level === 'map' && view.directory ? `folder:${view.directory}` : null;
+  const viewingName = view.level === 'file' ? view.path.split('/').pop() : view.level === 'map' && view.directory ? view.directory.split('/').pop() + '/' : undefined;
   const depth: Depth = 'transitive';
   const [explorerWidth, setExplorerWidth] = useState(250);
   const [reportWidth, setReportWidth] = useState(440);
@@ -152,7 +155,7 @@ export default function App() {
     if (busy || !request || !project) return;
     setBusy('Analyzing'); setError(''); setPending(request); setQuery(''); setPane('report');
     try {
-      const result = await requestAnalysis(project.id, {request, selected: selected || null, session_id: session});
+      const result = await requestAnalysis(project.id, {request, selected: selected || null, viewing: selected ? null : viewing, session_id: session});
       setTurns(previous => [...previous, result.turn]); setSession(result.turn.session_id);
       if (paneRef.current !== 'report') setReportNews(true); // narrow screens: flag the Report tab
       if (result.sessions) setSessions(result.sessions);
@@ -354,7 +357,7 @@ export default function App() {
           onSession={changeSession} onNewConversation={() => { setSession(null); setTurns([]); }} onExport={exportEvidence}
           composer={{
             query, onChange: setQuery, onSubmit: ask, busy: !!pending, disabled: !project || !!busy, refining: turns.length > 0,
-            ready, scopeName: chosen?.name, onWholeProject: () => chosen && openFile(chosen.file),
+            ready, scopeName: chosen?.name, viewingName: chosen ? undefined : viewingName, onWholeProject: () => chosen && openFile(chosen.file),
           }} />
       </main>
 

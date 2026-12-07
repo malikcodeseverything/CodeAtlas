@@ -40,7 +40,7 @@ export function ConversationHistory(p: Props) {
             {p.sessions.map(s => {
               const first = s.turns[0];
               const active = s.id === p.session;
-              const scope = nameOf(first?.selected) || 'Whole project';
+              const scope = nameOf(first?.selected) || (first?.viewing ? first.viewing.path.split('/').pop() + (first.viewing.kind === 'folder' ? '/' : '') : 'Whole project');
               return (
                 <button key={s.id} role="listitem" className="history-item" aria-current={active ? 'true' : undefined}
                   tabIndex={p.open ? 0 : -1} disabled={p.busy} onClick={() => p.onSession(s.id)} title={first?.request}>

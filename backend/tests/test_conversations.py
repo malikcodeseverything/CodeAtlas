@@ -13,9 +13,9 @@ def environment(tmp_path, monkeypatch):
     monkeypatch.setattr(storage, 'DB', tmp_path / 'conversations.db')
     calls = []
 
-    def generated_report(project_id, project, profile, request, selected, history):
+    def generated_report(project_id, project, profile, request, selected, history, viewing=None):
         calls.append(deepcopy({'project_id': project_id, 'profile': profile, 'request': request,
-                               'selected': selected, 'history': history}))
+                               'selected': selected, 'history': history, 'viewing': viewing}))
         return {'answer': f'Test double response {len(history) + 1}: {request}',
                 'evidence': [], 'tools': [], 'system_prompt': json.dumps(profile),
                 'user_prompt': request, 'model': 'explicit-test-double'}
@@ -93,3 +93,13 @@ def test_deletion_removes_only_the_target_project_conversations_and_index(enviro
     assert all(s['project_id'] != first['id'] for _, s in storage.listing('session'))
     assert len(client.get(f"/api/projects/{second['id']}/sessions").json()) == 1
     assert storage.get('index', second['id']) == {'test': True}
+
+
+def test_open_map_view_reaches_the_model_and_unknown_views_are_dropped(environment):
+    client, project, calls = environment
+    pid = project['id']
+    body = client.post(f'/api/projects/{pid}/ask', json={'request': 'What does this part do?', 'viewing': 'file:pricing.py'}).json()
+    assert calls[-1]['viewing'] == {'kind': 'file', 'path': 'pricing.py'}
+    assert body['viewing'] == {'kind': 'file', 'path': 'pricing.py'}
+    client.post(f'/api/projects/{pid}/ask', json={'request': 'And here?', 'viewing': 'folder:no/such/folder'})
+    assert calls[-1]['viewing'] is None

@@ -116,7 +116,7 @@ export function ImpactReportPanel(p: Props) {
               <article className={'turn' + (thread.fresh === i ? ' is-fresh' : '')} key={i} ref={thread.turnRef(i)}>
                 <header className="turn-header">
                   <span className="turn-label">{i === 0 ? 'First report' : `Refinement ${i}`}</span>
-                  <span className="quiet">{nameOf(turn.selected) || 'Whole project'}</span>
+                  <span className="quiet">{nameOf(turn.selected) || (turn.viewing ? turn.viewing.path.split('/').pop() + (turn.viewing.kind === 'folder' ? '/' : '') : 'Whole project')}</span>
                 </header>
                 <p className="turn-request">{turn.request}</p>
                 <div className="report-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]}>{turn.answer}</ReactMarkdown></div>

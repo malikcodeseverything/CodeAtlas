@@ -95,3 +95,26 @@ def test_legacy_history_does_not_invent_a_previous_selection(monkeypatch,project
             return AIMessage(content='Please clarify which component you mean.')
     monkeypatch.setattr(assistant,'ChatGoogleGenerativeAI',Model)
     assistant.run('p',project,{},'What about it?',None,[{'request':'Earlier','answer':'Earlier answer','user_prompt':'legacy plain text'}])
+
+
+def test_tool_hungry_model_still_answers_from_gathered_evidence(monkeypatch,project):
+    monkeypatch.setenv('GOOGLE_API_KEY','test-not-a-real-key')
+    monkeypatch.setattr(assistant,'retrieve',lambda *args: [])
+    class Model:
+        calls=[]
+        def __init__(self,**kwargs): pass
+        def bind_tools(self,tools): return Bound()
+        def invoke(self,messages):
+            assert 'Do not call any tools' in messages[-1].content
+            return AIMessage(content='checkout.py:2 calls total. Could not check runtime config.')
+    class Bound:
+        def invoke(self,messages):
+            Model.calls.append(1)
+            return AIMessage(content='',tool_calls=[{'name':'list_components','args':{},'id':f'c{len(Model.calls)}-{i}','type':'tool_call'} for i in range(10)])
+    monkeypatch.setattr(assistant,'ChatGoogleGenerativeAI',Model)
+    result=assistant.run('p',project,{},'What does this part do?',None,[],{'kind':'file','path':'checkout.py'})
+    assert len(Model.calls)==assistant.TOOL_ROUNDS
+    assert len(result['tools'])==assistant.TOOL_ROUNDS*assistant.CALLS_PER_ROUND
+    assert 'checkout.py:2' in result['answer']
+    view=json.loads(result['user_prompt'])['map_view']
+    assert view['path']=='checkout.py' and 'checkout' in view['components_by_file'][0]['components'][0]

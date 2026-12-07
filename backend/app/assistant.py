@@ -18,14 +18,29 @@ def historical_request(item):
     except (TypeError, ValueError):
         original = {}
     original_profile = original.get('profile') if isinstance(original, dict) else None
-    return {'request': item['request'], 'selected_component': item.get('selected'),
+    return {'request': item['request'], 'selected_component': item.get('selected'), 'map_view': item.get('viewing'),
             'selection_recorded': 'selected' in item, 'profile': original_profile}
 
-def run(project_id, project, profile, request, selected, history):
+TOOL_ROUNDS = 6
+CALLS_PER_ROUND = 8
+
+def view_context(project, viewing):
+    """Add the functions and classes inside the open folder or file, so a question about it needs fewer tool steps."""
+    if not viewing: return None
+    path = viewing['path']
+    inside = (lambda f: f == path) if viewing['kind'] == 'file' else (lambda f: f.startswith(path + '/'))
+    by_file = {}
+    for symbol in project['symbols']:
+        if inside(symbol['file']):
+            by_file.setdefault(symbol['file'], []).append(f"{symbol.get('qualified_name') or symbol['name']} ({symbol.get('kind','function')}, line {symbol['line']}, id {symbol['id']})")
+    files = [{'file': f, 'components': names[:25], 'more': max(0, len(names) - 25)} for f, names in sorted(by_file.items())[:30]]
+    return {**viewing, 'components_by_file': files}
+
+def run(project_id, project, profile, request, selected, history, viewing=None):
     if not os.getenv('GOOGLE_API_KEY'):
         raise ValueError('Set GOOGLE_API_KEY in the local .env file to enable Gemini reports.')
     previous_component = history[-1].get('selected') if history else None
-    retrieval_query = request + ' ' + (selected or '')
+    retrieval_query = request + ' ' + (selected or '') + ' ' + ((viewing or {}).get('path') or '')
     if history:
         retrieval_query += '\nPrevious request context: ' + history[-1]['request'][:500] + ' ' + (previous_component or '')
     evidence = retrieve(project_id, project, retrieval_query)
@@ -77,6 +92,7 @@ def run(project_id, project, profile, request, selected, history):
         messages.append(HumanMessage(content=json.dumps(historical_request(item))))
         messages.append(AIMessage(content=item['answer']))
     user_prompt = json.dumps({'request': request, 'profile': profile, 'selected_component': selected, 'previous_component': previous_component,
+                             'map_view': view_context(project, viewing),
                              'retrieved_context': evidence, 'analysis_limits': project['limitations'],
                              'languages': project.get('languages') or {'Python': len(project['files'])},
                              'static_analysis_scope': 'Python files only. Files in other languages are searchable text with no extracted callers, imports or impact.'})
@@ -86,21 +102,32 @@ def run(project_id, project, profile, request, selected, history):
     bound = model.bind_tools(tools)
     lookup = {t.name:t for t in tools}
     trace = []
-    for round_number in range(4):
-        response = (bound if round_number < 3 else model).invoke(messages)
+    def text_of(response):
+        content = response.content
+        return content if isinstance(content,str) else '\n'.join(p.get('text','') for p in content if isinstance(p,dict))
+    def finish(answer):
+        return {'answer': answer, 'evidence': evidence, 'tools': trace, 'system_prompt': system, 'user_prompt': user_prompt,
+                'model': os.getenv('GEMINI_MODEL','gemini-3.5-flash-lite')}
+    for round_number in range(TOOL_ROUNDS):
+        response = bound.invoke(messages)
         messages.append(response)
         if not response.tool_calls:
-            content = response.content
-            answer = content if isinstance(content,str) else '\n'.join(p.get('text','') for p in content if isinstance(p,dict))
+            answer = text_of(response)
             if not answer.strip(): raise ValueError('Gemini returned an empty report. Please retry.')
-            return {'answer': answer, 'evidence': evidence, 'tools': trace, 'system_prompt': system, 'user_prompt': user_prompt,
-                    'model': os.getenv('GEMINI_MODEL','gemini-3.5-flash-lite')}
-        if len(response.tool_calls) > 8: raise ValueError('Model exceeded the tool-call budget. Narrow the question.')
-        for call in response.tool_calls:
-            try:
-                result = lookup[call['name']].invoke(call['args'])
-            except Exception as exc:
-                result = json.dumps({'error': str(exc)[:300]})
-            trace.append({'name':call['name'],'arguments':call['args'],'result':result})
+            return finish(answer)
+        for index, call in enumerate(response.tool_calls):
+            if index >= CALLS_PER_ROUND:
+                result = json.dumps({'error': 'Skipped: too many tool calls in one step. Use the evidence you already have.'})
+            else:
+                try:
+                    result = lookup[call['name']].invoke(call['args'])
+                except Exception as exc:
+                    result = json.dumps({'error': str(exc)[:300]})
+                trace.append({'name':call['name'],'arguments':call['args'],'result':result})
             messages.append(ToolMessage(content=result,tool_call_id=call['id']))
-    raise ValueError('Analysis reached its step limit. Ask a narrower question.')
+    # Out of tool steps: answer from what was gathered instead of failing the whole request.
+    messages.append(HumanMessage(content='You have used all of your tool steps. Write the answer now from the evidence above. '
+                                         'Do not call any tools. Say briefly which parts you could not check.'))
+    answer = text_of(model.invoke(messages))
+    if not answer.strip(): raise ValueError('Gemini could not finish this report. Try asking about one file or function.')
+    return finish(answer)

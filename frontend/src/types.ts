@@ -14,8 +14,9 @@ export type ProjectSummary = {id: string; name: string; files: number; symbols: 
 export type Profile = {experience: string; detail: string; goal: string; risk: string};
 export type Evidence = {file: string; line: number; end_line?: number; source: string; score: number; language?: string};
 export type ToolCall = {name: string; arguments: unknown; result: string};
+export type MapView = {kind: 'folder' | 'file'; path: string};
 export type Turn = {
-  request: string; answer: string; selected?: string | null; evidence: Evidence[]; tools: ToolCall[];
+  request: string; answer: string; selected?: string | null; viewing?: MapView | null; evidence: Evidence[]; tools: ToolCall[];
   system_prompt: string; user_prompt: string; model: string;
 };
 export type Session = {id: string; project_id?: string; turns: Turn[]};
