@@ -1,4 +1,5 @@
-import {PanelLeft, SlidersHorizontal, Upload} from 'lucide-react';
+import {Moon, PanelLeft, SlidersHorizontal, Sun, Upload} from 'lucide-react';
+import {useTheme} from '../theme';
 import type {ProjectSummary} from '../types';
 
 type Props = {
@@ -8,6 +9,8 @@ type Props = {
 };
 
 export function WorkspaceHeader(p: Props) {
+  const {theme, toggle} = useTheme();
+  const dark = theme === 'dark';
   return (
     <header className="workspace-header">
       <button className="icon-button explorer-toggle" aria-label={p.explorerOpen ? 'Hide files' : 'Show files'} aria-pressed={p.explorerOpen} onClick={p.onToggleExplorer}>
@@ -21,6 +24,9 @@ export function WorkspaceHeader(p: Props) {
         </select>
       )}
       <div className="header-actions">
+        <button className="icon-button theme-toggle" onClick={toggle} aria-pressed={dark} aria-label={dark ? 'Switch to light mode' : 'Switch to dark mode'} title={dark ? 'Light mode' : 'Dark mode'}>
+          {dark ? <Sun size={16} aria-hidden="true" /> : <Moon size={16} aria-hidden="true" />}
+        </button>
         <button className="button" onClick={p.onUpload} disabled={p.busy} aria-label="Upload ZIP"><Upload size={14} aria-hidden="true" /><span className="button-label">Upload ZIP</span></button>
         <button className="button" onClick={p.onSettings} aria-label="Preferences">
           <SlidersHorizontal size={14} aria-hidden="true" /><span className="button-label">Preferences</span>
