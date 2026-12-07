@@ -1,18 +1,20 @@
 # CodeAtlas
 
-A local-first Python codebase explorer and personalized change-impact assistant. Built for CIS4626; developer: Hamza Malik. Domain: software development.
+A local-first codebase explorer and personalized change-impact assistant. Built by Hamza Malik for CIS 4626 (Introduction to Deep Learning and Large Language Models). Domain: software development.
 
 ## Features
 - Safe ZIP ingestion and Python AST analysis without running uploaded code.
 - Mixed-language repositories: Python gets call graphs and impact analysis; JavaScript, TypeScript, Java, Go, Rust, C/C++, Markdown and other text sources are indexed for retrieval, readable in the app, and citable in answers, but have no dependency map.
-- Interactive dependency map with reverse-call impact traversal and source browser.
-- Persistent developer preferences, projects, and versioned conversation history in SQLite.
+- Interactive project map: folders, files and functions colored by architectural layer, with map search, layer highlighting, reverse-call impact traversal and a source browser.
+- Persistent developer preferences, projects and versioned conversation history in SQLite. Projects can be renamed or deleted from the file panel.
 - Local semantic code retrieval using Sentence Transformers and a persisted exact cosine vector index.
-- Gemini reports through LangChain with model-directed component inspection, code search, and component lookup tools.
-- Inspectable prompts, retrieval scores, tool results, and downloadable evaluation evidence.
+- Gemini reports through LangChain with five model-directed tools: inspect a component, search code, list components, list files and read a file. A bounded tool loop always ends in an answer.
+- Questions about "this part" use the folder or file open on the map.
+- Optional fallback model when the main Gemini model is overloaded or out of quota.
+- Inspectable prompts, retrieval scores, tool results and downloadable evaluation evidence. Light and dark themes.
 
 ## Run locally
-Requires Python 3.11–3.13 and Node.js 20+. Run commands from the repository root unless indicated.
+Requires Python 3.11 to 3.13 and Node.js 20+. Run commands from the repository root unless indicated.
 
 ```sh
 python3 -m venv .venv
@@ -47,7 +49,7 @@ These are application-level limits after multipart parsing, not a public-ingress
 
 The project map API groups indexed Python files by directory and separates imports from resolved calls.
 
-Existing projects are reanalyzed from their stored source when opened under analysis version 4; saved conversations remain intact. Existing vector indexes rebuild lazily if source, model or chunk format changes. Function-aware retrieval chunks fit the embedding tokenizer. Ranking combines semantic cosine similarity with identifier matches and a soft file-diversity penalty. Evidence `score` remains cosine similarity; `retrieval_score` is the combined ranking score. Vectors are stored as compact float32 bytes in SQLite JSON rather than lists of decimal floats.
+Existing projects are reanalyzed from their stored source when opened under analysis version 5; saved conversations remain intact. Existing vector indexes rebuild lazily if source, model or chunk format changes. Function-aware retrieval chunks fit the embedding tokenizer. Ranking combines semantic cosine similarity with identifier matches and a soft file-diversity penalty. Evidence `score` remains cosine similarity; `retrieval_score` is the combined ranking score. Vectors are stored as compact float32 bytes in SQLite JSON rather than lists of decimal floats.
 
 Static edges resolve supported lexical, local-import, relative-import and same-class calls. Dynamic instance calls and ambiguous bindings remain unresolved with reason codes. Module-level calls, inherited dispatch, monkey-patching, decorator execution, re-exports and nonlocal rebinding are not fully resolved. Missing edges never establish safety.
 
@@ -61,7 +63,7 @@ Reproduce the milestone-two checks with:
 The first command uses local embeddings on a synthetic development dataset; the second uses HTTP integration tests and a temporary database. Neither sends source to Gemini.
 
 
-The first semantic request downloads the configured embedding model (approximately 90 MB for all-MiniLM-L6-v2); internet access and extra loading time are expected. Subsequent runs use its local cache. Graph exploration works without a Gemini key; AI reports require a valid key and embeddings. No fabricated fallback reports are provided.
+The first semantic request downloads the configured embedding model (approximately 90 MB for all-MiniLM-L6-v2); internet access and extra loading time are expected. Subsequent runs use its local cache. Graph exploration works without a Gemini key; reports require a valid key and embeddings. Without a key the app says so instead of producing a report.
 
 ## Verification
 ```sh
@@ -74,18 +76,18 @@ npm run build
 ## Architecture
 ```mermaid
 flowchart TD
- UI[React profile / upload / request] --> API[FastAPI]
+ UI[React profile / upload / map / request] --> API[FastAPI]
  API --> AST[Safe ZIP parser + Python AST]
  AST --> Graph[Symbols + resolved and unresolved calls]
  API --> DB[(SQLite projects / profile / sessions / vectors)]
  API --> RAG[Local embeddings + cosine retrieval]
  RAG --> LC[LangChain messages + bounded tool loop]
- Graph --> Tools[Inspect component / search code / list components]
+ Graph --> Tools[Inspect component / search code / list components / list files / read file]
  LC <--> Tools
- LC <--> Gemini[Gemini API]
+ LC <--> Gemini[Gemini API, optional fallback model]
  LC --> Report[Markdown report + evidence + follow-up]
 ```
-`backend/app/analysis.py` owns deterministic parsing; `retrieval.py` owns local RAG; `assistant.py` owns prompts and tool orchestration; `storage.py` owns persistence; `main.py` owns HTTP contracts; `frontend/src` owns UI. Prompt templates are in `prompts/`. See `docs/` for evaluation and submission preparation.
+`backend/app/analysis.py` and `file_graph.py` own deterministic parsing; `retrieval.py` owns local RAG; `assistant.py` owns prompts and tool orchestration; `storage.py` owns persistence; `main.py` owns HTTP contracts; `frontend/src` owns the UI. Prompt templates are in `prompts/`. Evaluation results are in `docs/evaluations`; earlier milestone checks are in `docs/verification`.
 
 ## Boundaries and privacy
 This prototype is for one trusted user on localhost. It does not implement accounts, tenant isolation, public hosting, or authentication. Keep both servers bound to 127.0.0.1. Source and conversations are stored unencrypted in `data/codeatlas.db`; delete a project through the interface to remove its stored project, vector index, and conversations. A shared developer profile remains. Delete the database with the servers stopped to reset everything.
@@ -94,5 +96,12 @@ The API never imports or executes uploads. It limits compressed upload size, arc
 
 Relevant retrieved source and tool results are sent to Google. Free-tier data handling may allow product improvement; use sample or public code you are authorized to share. The embedding model runs locally after download. Source is treated as untrusted prompt context, though prompt-injection resistance is not guaranteed. Google API quotas and model availability vary. No billing activation is required by the application.
 
-## Submission status
-Implementation and automated checks do not replace real Gemini evaluation. Complete three profile/request cases and two to three follow-up rounds, collect screenshots, and write the 5–8-page report from actual results. Record the 15-minute presentation yourself. No real model results or evaluation screenshots have been fabricated. Commits require owner approval; no commits are made automatically.
+## Evaluation
+With the API running and a Gemini key set:
+```sh
+.venv/bin/python scripts/run_evaluation.py
+.venv/bin/python scripts/run_evaluation.py --only C4,F2
+```
+The script runs six cases through the same HTTP API as the browser: three change-impact questions with different developer profiles, a cross-language question on a Python and TypeScript repository, a question about a function that does not exist, and a source file containing a prompt-injection comment. It changes the saved profile per case and restores it afterwards, saves results after every case, and retries when Gemini is busy. `--only` reruns chosen cases and keeps the rest.
+
+Results are written to `docs/evaluations/final-evaluation.json` (every prompt, retrieved passage, tool call and answer) and `final-evaluation.md` (summary table with citation and coverage checks). In the final run all 11 turns returned a report, all 45 file and line citations pointed to real lines, and the injected instruction was ignored. Citation checks confirm that a cited line exists, not that it supports the claim, so answers were also reviewed by hand.
