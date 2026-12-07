@@ -20,7 +20,7 @@ source .venv/bin/activate
 pip install -r requirements.lock.txt
 cp .env.example .env
 ```
-Set `GOOGLE_API_KEY` in `.env`. Do not commit this file. `GEMINI_MODEL` is configurable; choose a model available in your Google AI Studio account. The default is `gemini-3.5-flash-lite`.
+Set `GOOGLE_API_KEY` in `.env`. Do not commit this file. `GEMINI_MODEL` is configurable; choose a model available in your Google AI Studio account. The default is `gemini-3.5-flash-lite`. Optionally set `GEMINI_FALLBACK_MODEL` to a second model available to the same key; a report is retried on it when the main model is overloaded, out of quota or unavailable.
 
 ```sh
 uvicorn backend.app.main:app --host 127.0.0.1 --port 8000

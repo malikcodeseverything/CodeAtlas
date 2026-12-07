@@ -1,8 +1,11 @@
+import re
+import difflib
 import json
 import os
 from pathlib import Path
 from langchain_core.messages import SystemMessage, HumanMessage, AIMessage, ToolMessage
 from langchain_core.tools import tool
+from langchain_core.exceptions import ModelAPIError, ModelRateLimitError, ModelTimeoutError, ModelNotFoundError
 from langchain_google_genai import ChatGoogleGenerativeAI
 from .analysis import impact
 from .retrieval import retrieve
@@ -22,6 +25,57 @@ def historical_request(item):
             'selection_recorded': 'selected' in item, 'profile': original_profile}
 
 TOOL_ROUNDS = 6
+# Errors where a different model can still answer: overload, quota, timeouts, or a model this key cannot use.
+SWITCHABLE = (ModelAPIError, ModelRateLimitError, ModelTimeoutError, ModelNotFoundError)
+
+def model_chain():
+    """The configured model, then the optional fallback model on the same API key."""
+    primary = os.getenv('GEMINI_MODEL', 'gemini-3.5-flash-lite').strip()
+    fallback = (os.getenv('GEMINI_FALLBACK_MODEL') or '').strip()
+    return [primary] + ([fallback] if fallback and fallback != primary else [])
+NARROWING = re.compile(r"\b(only|shorter|brief|briefly|summari[sz]e|tl;?dr)\b", re.I)
+
+def resolve_component(project, raw):
+    """Map a model-written component ID to a real one. Returns (id, None) or (None, error dict with close matches)."""
+    ids = {s['id'] for s in project['symbols']}
+    text = (raw or '').strip().strip('`').strip()
+    if text in ids: return text, None
+    candidates = []
+    if '::' not in text:
+        if re.search(r'\.py:[^:]', text):
+            candidates.append(re.sub(r'\.py:(?=[^:])', '.py::', text, count=1))
+        match = re.match(r'(.+?\.py)\.(.+)', text)
+        if match: candidates.append(match.group(1) + '::' + match.group(2))
+    for candidate in candidates:
+        if candidate in ids: return candidate, None
+    name = text.split('::')[-1].split(':')[-1]
+    by_name = [s['id'] for s in project['symbols'] if s.get('qualified_name') == name or s['name'] == name]
+    if len(by_name) == 1: return by_name[0], None
+    close = by_name[:8] or difflib.get_close_matches(text, sorted(ids), n=5, cutoff=0.5)
+    return None, {'error': 'Unknown component. IDs look like path/to/file.py::function_name.', 'did_you_mean': close}
+
+def omitted_dependents(answer, request, trace):
+    """Dependents that inspect_component returned this turn but the answer never names."""
+    if NARROWING.search(request or ''): return []
+    seen, missing = set(), []
+    for call in trace:
+        if call['name'] != 'inspect_component': continue
+        try: result = json.loads(call['result'])
+        except (TypeError, ValueError): continue
+        for item in result.get('affected', []):
+            name = item.get('name') or item['id'].split('::')[-1]
+            if item['id'] in seen: continue
+            seen.add(item['id'])
+            if not re.search(r'(?<![A-Za-z0-9_])' + re.escape(name) + r'(?![A-Za-z0-9_])', answer):
+                missing.append(item)
+    return missing
+
+def with_dependents(answer, missing):
+    if not missing: return answer
+    shown = ', '.join(f"`{m['id']}` ({'direct caller' if m.get('distance') == 1 else str(m.get('distance')) + ' steps away'})" for m in missing[:12])
+    more = f', and {len(missing) - 12} more' if len(missing) > 12 else ''
+    return (answer.rstrip() + '\n\n---\n**Also affected, from static analysis:** the report above does not mention '
+            + shown + more + '. These are confirmed call paths; review them before changing the component.')
 CALLS_PER_ROUND = 8
 
 def view_context(project, viewing):
@@ -47,7 +101,9 @@ def run(project_id, project, profile, request, selected, history, viewing=None):
     @tool
     def inspect_component(component_id: str) -> str:
         """Get source, confirmed callers, downstream impact and unresolved calls for a component ID."""
-        result = impact(project, component_id)
+        resolved, problem = resolve_component(project, component_id)
+        if problem: return json.dumps(problem)
+        result = impact(project, resolved)
         fields = ('id', 'name', 'file', 'line', 'end_line', 'kind', 'distance')
         def brief(symbol): return {key: symbol[key] for key in fields if key in symbol}
         component = {**brief(result['component']), 'source': result['component']['source'][:3000],
@@ -97,37 +153,46 @@ def run(project_id, project, profile, request, selected, history, viewing=None):
                              'languages': project.get('languages') or {'Python': len(project['files'])},
                              'static_analysis_scope': 'Python files only. Files in other languages are searchable text with no extracted callers, imports or impact.'})
     messages.append(HumanMessage(content=user_prompt))
-    model = ChatGoogleGenerativeAI(model=os.getenv('GEMINI_MODEL','gemini-3.5-flash-lite'),
-                                   max_tokens=2500, timeout=60, max_retries=1)
-    bound = model.bind_tools(tools)
     lookup = {t.name:t for t in tools}
     trace = []
     def text_of(response):
         content = response.content
         return content if isinstance(content,str) else '\n'.join(p.get('text','') for p in content if isinstance(p,dict))
-    def finish(answer):
-        return {'answer': answer, 'evidence': evidence, 'tools': trace, 'system_prompt': system, 'user_prompt': user_prompt,
-                'model': os.getenv('GEMINI_MODEL','gemini-3.5-flash-lite')}
-    for round_number in range(TOOL_ROUNDS):
-        response = bound.invoke(messages)
-        messages.append(response)
-        if not response.tool_calls:
-            answer = text_of(response)
-            if not answer.strip(): raise ValueError('Gemini returned an empty report. Please retry.')
-            return finish(answer)
-        for index, call in enumerate(response.tool_calls):
-            if index >= CALLS_PER_ROUND:
-                result = json.dumps({'error': 'Skipped: too many tool calls in one step. Use the evidence you already have.'})
-            else:
-                try:
-                    result = lookup[call['name']].invoke(call['args'])
-                except Exception as exc:
-                    result = json.dumps({'error': str(exc)[:300]})
-                trace.append({'name':call['name'],'arguments':call['args'],'result':result})
-            messages.append(ToolMessage(content=result,tool_call_id=call['id']))
-    # Out of tool steps: answer from what was gathered instead of failing the whole request.
-    messages.append(HumanMessage(content='You have used all of your tool steps. Write the answer now from the evidence above. '
-                                         'Do not call any tools. Say briefly which parts you could not check.'))
-    answer = text_of(model.invoke(messages))
-    if not answer.strip(): raise ValueError('Gemini could not finish this report. Try asking about one file or function.')
-    return finish(answer)
+    def attempt(model_name):
+        trace.clear()
+        conversation = list(messages)
+        model = ChatGoogleGenerativeAI(model=model_name, max_tokens=2500, timeout=60, max_retries=1)
+        bound = model.bind_tools(tools)
+        def finish(answer):
+            answer = with_dependents(answer, omitted_dependents(answer, request, trace))
+            return {'answer': answer, 'evidence': evidence, 'tools': list(trace), 'system_prompt': system,
+                    'user_prompt': user_prompt, 'model': model_name}
+        for round_number in range(TOOL_ROUNDS):
+            response = bound.invoke(conversation)
+            conversation.append(response)
+            if not response.tool_calls:
+                answer = text_of(response)
+                if not answer.strip(): raise ValueError('Gemini returned an empty report. Please retry.')
+                return finish(answer)
+            for index, call in enumerate(response.tool_calls):
+                if index >= CALLS_PER_ROUND:
+                    result = json.dumps({'error': 'Skipped: too many tool calls in one step. Use the evidence you already have.'})
+                else:
+                    try:
+                        result = lookup[call['name']].invoke(call['args'])
+                    except Exception as exc:
+                        result = json.dumps({'error': str(exc)[:300]})
+                    trace.append({'name':call['name'],'arguments':call['args'],'result':result})
+                conversation.append(ToolMessage(content=result,tool_call_id=call['id']))
+        # Out of tool steps: answer from what was gathered instead of failing the whole request.
+        conversation.append(HumanMessage(content='You have used all of your tool steps. Write the answer now from the evidence above. '
+                                                 'Do not call any tools. Say briefly which parts you could not check.'))
+        answer = text_of(model.invoke(conversation))
+        if not answer.strip(): raise ValueError('Gemini could not finish this report. Try asking about one file or function.')
+        return finish(answer)
+    names = model_chain()
+    for index, name in enumerate(names):
+        try:
+            return attempt(name)
+        except SWITCHABLE:
+            if index == len(names) - 1: raise

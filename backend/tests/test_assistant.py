@@ -118,3 +118,48 @@ def test_tool_hungry_model_still_answers_from_gathered_evidence(monkeypatch,proj
     assert 'checkout.py:2' in result['answer']
     view=json.loads(result['user_prompt'])['map_view']
     assert view['path']=='checkout.py' and 'checkout' in view['components_by_file'][0]['components'][0]
+
+
+def test_component_ids_written_loosely_still_resolve(project):
+    assert assistant.resolve_component(project, 'pricing.py::total') == ('pricing.py::total', None)
+    assert assistant.resolve_component(project, 'pricing.py:total')[0] == 'pricing.py::total'
+    assert assistant.resolve_component(project, 'pricing.py.total')[0] == 'pricing.py::total'
+    assert assistant.resolve_component(project, '`total`')[0] == 'pricing.py::total'
+    missing, problem = assistant.resolve_component(project, 'pricing.py::totl')
+    assert missing is None and 'pricing.py::total' in problem['did_you_mean']
+
+
+def test_dependents_the_answer_skipped_are_appended(project):
+    result = json.dumps({'affected': [{'id': 'checkout.py::checkout', 'name': 'checkout', 'distance': 1},
+                                      {'id': 'web.py::page', 'name': 'page', 'distance': 2}]})
+    trace = [{'name': 'inspect_component', 'arguments': {}, 'result': result}]
+    missing = assistant.omitted_dependents('Only checkout calls it.', 'What breaks?', trace)
+    assert [m['id'] for m in missing] == ['web.py::page']
+    answer = assistant.with_dependents('Only checkout calls it.', missing)
+    assert '`web.py::page` (2 steps away)' in answer
+    assert assistant.omitted_dependents('Short.', 'Make that shorter.', trace) == []
+    assert assistant.with_dependents('Complete.', []) == 'Complete.'
+
+
+def test_overloaded_primary_model_falls_back_to_the_backup_model(monkeypatch,project):
+    from langchain_core.exceptions import ModelAPIError
+    monkeypatch.setenv('GOOGLE_API_KEY','test-not-a-real-key')
+    monkeypatch.setenv('GEMINI_MODEL','primary-model')
+    monkeypatch.setenv('GEMINI_FALLBACK_MODEL','backup-model')
+    monkeypatch.setattr(assistant,'retrieve',lambda *args: [])
+    used=[]
+    class Model:
+        def __init__(self,**kwargs): self.name=kwargs['model']; used.append(self.name)
+        def bind_tools(self,tools): return self
+        def invoke(self,messages):
+            if self.name=='primary-model': raise ModelAPIError('503 UNAVAILABLE')
+            return AIMessage(content='Answer from checkout.py:2.')
+    monkeypatch.setattr(assistant,'ChatGoogleGenerativeAI',Model)
+    result=assistant.run('p',project,{},'What calls total?',None,[])
+    assert used==['primary-model','backup-model'] and result['model']=='backup-model'
+    monkeypatch.delenv('GEMINI_FALLBACK_MODEL')
+    try:
+        assistant.run('p',project,{},'What calls total?',None,[])
+        raise AssertionError('expected the provider error without a fallback')
+    except ModelAPIError:
+        pass
