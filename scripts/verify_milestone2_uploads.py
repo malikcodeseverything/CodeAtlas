@@ -25,7 +25,7 @@ def main():
     with tempfile.TemporaryDirectory() as folder:
         storage.DB=Path(folder)/'uploads.db'
         try:
-            with TestClient(app) as client:
+            with TestClient(app, base_url='http://127.0.0.1', headers={'X-CodeAtlas-Request': '1'}) as client:
                 files={'pkg/__init__.py':''}
                 for i in range(500):
                     previous=f'from .module_{i-1} import calculate as previous\n' if i else ''

@@ -70,7 +70,7 @@ CASES = [
 
 
 def call(method, path, body=None, files=None, timeout=240):
-    headers, data = {}, None
+    headers, data = {'X-CodeAtlas-Request': '1'}, None  # the API rejects writes without it
     if files:
         boundary = uuid.uuid4().hex
         name, content = files
