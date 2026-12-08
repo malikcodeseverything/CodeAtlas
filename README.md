@@ -89,12 +89,26 @@ flowchart TD
 ```
 `backend/app/analysis.py` and `file_graph.py` own deterministic parsing; `retrieval.py` owns local RAG; `assistant.py` owns prompts and tool orchestration; `storage.py` owns persistence; `main.py` owns HTTP contracts; `frontend/src` owns the UI. Prompt templates are in `prompts/`. Evaluation results are in `docs/evaluations`; earlier milestone checks are in `docs/verification`.
 
-## Boundaries and privacy
-This prototype is for one trusted user on localhost. It does not implement accounts, tenant isolation, public hosting, or authentication. Keep both servers bound to 127.0.0.1. Source and conversations are stored unencrypted in `data/codeatlas.db`; delete a project through the interface to remove its stored project, vector index, and conversations. A shared developer profile remains. Delete the database with the servers stopped to reset everything.
+## Security and privacy
 
-The API never imports or executes uploads. It limits compressed upload size, archive entries, Python source size and file count. It does not resolve arbitrary runtime dispatch, inherited methods, decorators, re-exports, or external calls. Unresolved calls remain visible; missing graph edges do not prove that a change is safe. Reports are advice requiring developer review and tests.
+### Deployment model
+CodeAtlas is a local tool for one trusted user. It has no accounts, no authentication and no tenant isolation, and it is not meant to be hosted on a network or the internet. Both servers bind to `127.0.0.1` by default (`scripts/dev.py`, the `npm run dev` and `preview` scripts, and the `uvicorn` command above). Do not bind them to other network interfaces.
 
-Relevant retrieved source and tool results are sent to Google. Free-tier data handling may allow product improvement; use sample or public code you are authorized to share. The embedding model runs locally after download. Source is treated as untrusted prompt context, though prompt-injection resistance is not guaranteed. Google API quotas and model availability vary. No billing activation is required by the application.
+### Protections in the API
+- **Trusted hosts.** The API answers only requests whose `Host` is `127.0.0.1` or `localhost`, which blocks DNS rebinding from other websites. Change the list with `CODEATLAS_ALLOWED_HOSTS` (no `*`).
+- **Cross-site writes.** Every `POST`, `PUT`, `PATCH` and `DELETE` must carry the `X-CodeAtlas-Request: 1` header that the frontend sends, and must not come from another origin. Other websites cannot add that header without a CORS preflight, and CORS only allows the local frontend (`CODEATLAS_ALLOWED_ORIGINS`).
+- **Rate and resource limits.** Defaults: 10 questions per minute and 300 per day, 30 uploads per hour, 1 upload processed at a time, 50 projects and 500 MB of stored data. Requests over a limit get HTTP 429 or 507 with a message. Change them with the `CODEATLAS_ASK_PER_MINUTE`, `CODEATLAS_ASK_PER_DAY`, `CODEATLAS_UPLOADS_PER_HOUR`, `CODEATLAS_MAX_CONCURRENT_UPLOADS`, `CODEATLAS_MAX_PROJECTS` and `CODEATLAS_MAX_STORAGE_BYTES` settings in `.env`. Rate-limit counts are kept in memory and reset when the API restarts, so also set a quota or budget alert on your Gemini key in Google AI Studio.
+- **Credential redaction.** Before an upload is analyzed, stored, indexed, embedded or sent to Gemini, common credentials are masked as `[REDACTED]`: Google, AWS, GitHub, GitLab, Slack and Stripe key formats, AI provider keys that start with `sk-`, JSON Web Tokens, private key blocks, passwords inside connection URLs, and quoted values assigned to names like `api_key`, `secret`, `token` or `password` (plus unquoted ones in YAML, TOML, INI and shell files). Line numbers and Python syntax are preserved. Questions are masked the same way, and so are projects saved by older versions the next time they are opened. Detection is pattern based: it will miss unusual secret formats and can occasionally mask a harmless value, so do not upload repositories that contain real secrets.
+- **Uploads are never executed.** ZIPs are read in memory; nothing is extracted to disk, imported or run. Absolute paths, `..`, symlinks, encrypted entries and oversized archives are rejected, and dotfiles such as `.env` are skipped.
+- **Model output is treated as untrusted.** Reports render Markdown without raw HTML, never load images (an injected instruction could otherwise make the browser send data to another site), and open links in a new tab with `noopener` and `noreferrer`. The model's tools can only read the uploaded project.
+
+### Data handling
+Source and conversations are stored unencrypted in `data/codeatlas.db`, which is gitignored. Deleting a project through the interface removes the project, its vector index and every conversation about it, and clears the in-memory index. A shared developer profile remains. To reset everything, stop the servers and delete `data/codeatlas.db`.
+
+Relevant retrieved source, tool results and your question are sent to Google Gemini. Free-tier data handling may allow product improvement, so use sample or public code you are authorized to share. The embedding model runs locally after its first download.
+
+### Limitations
+Static analysis does not resolve arbitrary runtime dispatch, inherited methods, decorators, re-exports or external calls. Unresolved calls stay visible, and a missing graph edge does not prove a change is safe. Reports are advice that needs developer review and tests. Prompt-injection resistance is not guaranteed. The limits above are application-level protections for one local user, not a defense for a public deployment. Google API quotas and model availability vary; the application needs no billing activation.
 
 ## Evaluation
 With the API running and a Gemini key set:
