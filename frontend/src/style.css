@@ -248,6 +248,7 @@ code, pre, kbd { font-family: var(--mono); }
 .pending-status { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--sounding); }
 .report-markdown { font-size: 14px; line-height: 1.62; color: var(--ink); }
 .report-markdown > * + * { margin-top: 10px; }
+.report-markdown .blocked-image { color: var(--ink-secondary); font-style: italic; }
 .report-markdown h1, .report-markdown h2 { font-size: 16px; font-weight: 680; margin-top: 18px; }
 .report-markdown h3, .report-markdown h4 { font-size: 14.5px; font-weight: 650; margin-top: 14px; }
 .report-markdown ul, .report-markdown ol { padding-left: 20px; margin-bottom: 0; }

@@ -1,9 +1,8 @@
 import {useEffect, useRef, useState} from 'react';
 import type {ComponentProps, ReactNode} from 'react';
 import {ArrowDown, LoaderCircle} from 'lucide-react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
 import {CodeEvidence} from './CodeEvidence';
+import {ReportMarkdown} from './ReportMarkdown';
 import {QueryComposer} from './QueryComposer';
 import {ConversationHistory} from './ConversationHistory';
 import {useThreadScroll} from '../threadScroll';
@@ -119,7 +118,7 @@ export function ImpactReportPanel(p: Props) {
                   <span className="quiet">{nameOf(turn.selected) || (turn.viewing ? turn.viewing.path.split('/').pop() + (turn.viewing.kind === 'folder' ? '/' : '') : 'Whole project')}</span>
                 </header>
                 <p className="turn-request">{turn.request}</p>
-                <div className="report-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]}>{turn.answer}</ReactMarkdown></div>
+                <div className="report-markdown"><ReportMarkdown text={turn.answer} /></div>
                 <details className="execution">
                   <summary>Evidence: {plural(turn.evidence.length, 'retrieved passage')}, {plural(turn.tools.length, 'tool call')}</summary>
                   {turn.evidence.length > 0 && <h5>Retrieved passages</h5>}
