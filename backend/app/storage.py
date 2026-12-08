@@ -41,3 +41,19 @@ def project_summaries():
             json_array_length(body, '$.symbols')
             FROM records WHERE kind='project' ORDER BY rowid DESC""").fetchall()
     return [{'id':pid,'name':name,'files':count,'symbols':symbols} for pid,name,count,symbols in rows]
+
+
+def delete(kind, key):
+    with connect() as db:
+        db.execute('DELETE FROM records WHERE kind=? AND id=?', (kind, key))
+
+
+def count(kind):
+    with connect() as db:
+        return db.execute('SELECT COUNT(*) FROM records WHERE kind=?', (kind,)).fetchone()[0]
+
+
+def total_bytes():
+    """Size of everything stored: projects, indexes, sessions and the profile."""
+    with connect() as db:
+        return db.execute('SELECT COALESCE(SUM(LENGTH(body)), 0) FROM records').fetchone()[0]

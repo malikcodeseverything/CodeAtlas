@@ -32,3 +32,28 @@ class UploadLimits:
 
     def public(self):
         return asdict(self)
+
+
+@dataclass(frozen=True)
+class RuntimeLimits:
+    """Request rates and storage caps for the local API. Set CODEATLAS_<NAME> in .env to change one."""
+    ask_per_minute: int = 10
+    ask_per_day: int = 300
+    uploads_per_hour: int = 30
+    max_concurrent_uploads: int = 1
+    max_projects: int = 50
+    max_storage_bytes: int = 500_000_000
+
+    @classmethod
+    def from_env(cls):
+        values = {}
+        for name, default in asdict(cls()).items():
+            key = 'CODEATLAS_' + name.upper()
+            try: value = int(os.getenv(key, str(default)))
+            except ValueError: raise UploadConfigurationError(f'{key} must be a positive integer.') from None
+            if value <= 0: raise UploadConfigurationError(f'{key} must be a positive integer.')
+            values[name] = value
+        return cls(**values)
+
+    def public(self):
+        return asdict(self)

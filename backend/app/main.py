@@ -1,4 +1,5 @@
 import io
+import json
 import os
 import threading
 import uuid
@@ -8,20 +9,27 @@ from pathlib import Path
 from dotenv import load_dotenv
 from fastapi import FastAPI, UploadFile, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 from pydantic import BaseModel, Field
 from . import storage
 from .provider_errors import provider_failure
 from .analysis import analyze, impact, ANALYSIS_VERSION
 from .archive import read_sources, language_of
 from . import file_graph
-from .config import UploadLimits, IngestionLimitError, UploadConfigurationError
+from .config import UploadLimits, RuntimeLimits, IngestionLimitError, UploadConfigurationError
+from .redaction import REDACTION_VERSION, redact_files, redact_text, redact_value
+from .security import REQUEST_HEADER, CrossSiteGuard, allowed_hosts, allowed_origins, limiter, upload_slots
 from starlette.concurrency import run_in_threadpool
 
 ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(ROOT/'.env')
 app = FastAPI(title='CodeAtlas', version='0.1.0')
-app.add_middleware(CORSMiddleware, allow_origins=['http://localhost:5173','http://127.0.0.1:5173'],
-                   allow_methods=['GET','POST','PUT','DELETE'], allow_headers=['Content-Type'])
+# The last middleware added runs first: unknown Host headers are rejected (DNS rebinding), then CORS,
+# then state-changing requests must carry the frontend's header and a local origin (cross-site requests).
+app.add_middleware(CrossSiteGuard, origins=allowed_origins())
+app.add_middleware(CORSMiddleware, allow_origins=allowed_origins(),
+                   allow_methods=['GET','POST','PUT','PATCH','DELETE'], allow_headers=['Content-Type', REQUEST_HEADER])
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts(), www_redirect=False)
 analysis_lock = threading.Lock()
 
 class Profile(BaseModel):
@@ -52,9 +60,44 @@ def map_view(project, viewing):
         if inside: return {'kind': 'folder', 'path': path, 'python_files': inside[:40], 'python_file_count': len(inside)}
     return None
 
+def runtime_limits():
+    try: return RuntimeLimits.from_env()
+    except UploadConfigurationError as exc: raise HTTPException(503, str(exc)) from None
+
+def rate_limit(rules):
+    wait = limiter.check(rules)
+    if wait:
+        raise HTTPException(429, f'Too many requests. Try again in {wait} seconds.', headers={'Retry-After': str(wait)})
+
+def redact_project(project):
+    """Mask credentials in every stored source file. Returns the cleaned project and how many were masked."""
+    files, python_count, python_paths = redact_files(project['files'])
+    other, other_count, other_paths = redact_files(project.get('other_files') or {})
+    project = {**project, 'files': files, 'redaction_version': REDACTION_VERSION,
+               'redactions': {'count': python_count + other_count, 'files': sorted(python_paths + other_paths)}}
+    if 'other_files' in project: project['other_files'] = other
+    return project, python_count + other_count
+
+def migrate_stored_secrets(pid, project):
+    """Projects saved before redaction existed: mask their sources, drop their index and clean their conversations."""
+    project, masked = redact_project(project)
+    if masked:
+        project['analysis_version'] = None  # symbol source copies must be rebuilt from the masked files
+        storage.delete('index', pid)
+        from .retrieval import clear_project_index
+        clear_project_index(pid)
+    for sid, session in storage.listing('session'):
+        if session.get('project_id') == pid:
+            cleaned, count = redact_value(session)
+            if count: storage.save('session', sid, cleaned)
+    return project
+
 def project_or_404(pid):
     project = storage.get('project',pid)
     if not project: raise HTTPException(404,'Project not found.')
+    changed = False
+    if project.get('redaction_version') != REDACTION_VERSION:
+        project, changed = migrate_stored_secrets(pid, project), True
     if project.get('analysis_version') != ANALYSIS_VERSION:
         try:
             try:
@@ -64,7 +107,8 @@ def project_or_404(pid):
                 limits = UploadLimits()
             project = {**project, **analyze(project['files'], limits)}
         except IngestionLimitError as exc: raise HTTPException(413,str(exc)) from None
-        storage.save('project',pid,project)
+        changed = True
+    if changed: storage.save('project',pid,project)
     return project
 
 def languages(python, other):
@@ -74,22 +118,40 @@ def languages(python, other):
         counts[language] = counts.get(language, 0) + 1
     return dict(sorted(counts.items(), key=lambda item: (-item[1], item[0])))
 
-def add_project(name, content, limits=None):
+def check_storage(project, runtime):
+    if storage.count('project') >= runtime.max_projects:
+        raise HTTPException(507, f'Project limit reached ({runtime.max_projects}). Delete a project before adding another.')
+    if storage.total_bytes() + len(json.dumps(project)) > runtime.max_storage_bytes:
+        raise HTTPException(507, f'Storage limit reached ({runtime.max_storage_bytes:,} bytes). Delete a project before adding another.')
+
+def add_project(name, content, limits=None, runtime=None):
+    runtime = runtime or runtime_limits()
     try:
         limits = limits or UploadLimits.from_env()
         python, other = read_sources(content, limits, name)
+        # Secrets are masked before anything is analyzed, stored, indexed, embedded or sent to Gemini.
+        python, python_count, python_paths = redact_files(python)
+        other, other_count, other_paths = redact_files(other)
         project = analyze(python, limits)
         project['path_version'] = 2
         # Other languages are searchable text only: no symbols, calls or imports are extracted from them.
         project['other_files'] = other
         project['languages'] = languages(python, other)
+        project['redaction_version'] = REDACTION_VERSION
+        project['redactions'] = {'count': python_count + other_count, 'files': sorted(python_paths + other_paths)}
     except IngestionLimitError as exc: raise HTTPException(413,str(exc))
     except UploadConfigurationError as exc: raise HTTPException(503,str(exc)) from None
     except ValueError as exc: raise HTTPException(400,str(exc))
     project['name'] = name
+    check_storage(project, runtime)
     pid = uuid.uuid4().hex
     storage.save('project',pid,project)
     return {'id':pid, **project}
+
+def start_upload(runtime):
+    rate_limit([('upload:hour', runtime.uploads_per_hour, 3600)])
+    if not upload_slots.try_acquire(runtime.max_concurrent_uploads):
+        raise HTTPException(429, 'Another upload is still being processed. Try again when it finishes.', headers={'Retry-After': '5'})
 
 @app.get('/api/health')
 def health():
@@ -97,6 +159,7 @@ def health():
               'model': os.getenv('GEMINI_MODEL', 'gemini-3.5-flash-lite')}
     try:
         result['upload_limits'] = UploadLimits.from_env().public()
+        result['runtime_limits'] = RuntimeLimits.from_env().public()
     except UploadConfigurationError as exc:
         result['upload_configuration_error'] = str(exc)
     return result
@@ -115,22 +178,36 @@ def projects():
 
 @app.post('/api/projects')
 async def upload(file: UploadFile):
+    runtime = runtime_limits()
     try:
-        limits = UploadLimits.from_env()
-        content = await file.read(limits.max_zip_bytes + 1)
-    except UploadConfigurationError as exc:
-        raise HTTPException(503, str(exc)) from None
-    finally:
+        start_upload(runtime)
+    except HTTPException:
         await file.close()
-    return await run_in_threadpool(add_project, file.filename or 'Uploaded project', content, limits)
+        raise
+    try:
+        try:
+            limits = UploadLimits.from_env()
+            content = await file.read(limits.max_zip_bytes + 1)
+        except UploadConfigurationError as exc:
+            raise HTTPException(503, str(exc)) from None
+        finally:
+            await file.close()
+        return await run_in_threadpool(add_project, file.filename or 'Uploaded project', content, limits, runtime)
+    finally:
+        upload_slots.release()
 
 @app.post('/api/demo')
 def demo():
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer,'w') as archive:
-        for path in (ROOT/'data/sample').rglob('*.py'):
-            archive.write(path, str(path.relative_to(ROOT/'data/sample')))
-    return add_project('Demo: checkout (Python)',buffer.getvalue())
+    runtime = runtime_limits()
+    start_upload(runtime)
+    try:
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer,'w') as archive:
+            for path in (ROOT/'data/sample').rglob('*.py'):
+                archive.write(path, str(path.relative_to(ROOT/'data/sample')))
+        return add_project('Demo: checkout (Python)',buffer.getvalue(),runtime=runtime)
+    finally:
+        upload_slots.release()
 
 @app.get('/api/projects/{pid}')
 def project(pid: str): return {'id':pid,**project_or_404(pid)}
@@ -147,6 +224,7 @@ def rename(pid: str, value: ProjectName):
 @app.delete('/api/projects/{pid}')
 def delete(pid: str):
     if not storage.get('project',pid): raise HTTPException(404,'Project not found.')
+    # Removes the project, its search index and every conversation about it, then the in-memory index.
     storage.delete_project(pid)
     from .retrieval import clear_project_index
     clear_project_index(pid)
@@ -199,20 +277,24 @@ def sessions(pid: str):
 
 @app.post('/api/projects/{pid}/ask')
 def ask(pid: str, question: Question):
+    runtime = runtime_limits()
     project = project_or_404(pid)
     if not question.request.strip(): raise HTTPException(400,'Enter a question.')
+    request, _ = redact_text(question.request)  # a pasted key never reaches Gemini or the database
     if question.selected and question.selected not in {s['id'] for s in project['symbols']}:
         raise HTTPException(400,'Selected component does not belong to this project.')
     sid = question.session_id or uuid.uuid4().hex
     session = storage.get('session',sid)
     if question.session_id and (not session or session['project_id'] != pid):
         raise HTTPException(404,'Conversation not found for this project.')
+    rate_limit([('ask:minute', runtime.ask_per_minute, 60), ('ask:day', runtime.ask_per_day, 86400)])
     if not analysis_lock.acquire(blocking=False): raise HTTPException(429,'Another analysis is running. Please wait.')
     try:
         from .assistant import run
         viewing = map_view(project, question.viewing)
-        result = run(pid,project,profile(),question.request,question.selected,(session or {}).get('turns',[]),viewing)
-        turn = {'request':question.request,'selected':question.selected,'viewing':viewing,**result}
+        result = run(pid,project,profile(),request,question.selected,(session or {}).get('turns',[]),viewing)
+        result, _ = redact_value(result)  # in case the model repeats something secret-shaped
+        turn = {'request':request,'selected':question.selected,'viewing':viewing,**result}
         session = session or {'project_id':pid,'turns':[]}
         session['turns'].append(turn)
         storage.save('session',sid,session)
